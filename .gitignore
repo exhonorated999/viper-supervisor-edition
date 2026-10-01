@@ -14,6 +14,7 @@ scripts/_*.txt
 scripts/_*.html
 scripts/_*.pdf
 scripts/_*.png
+scripts/_*.mts
 scripts/__pycache__/
 dist-electron
 release
