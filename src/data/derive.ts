@@ -18,6 +18,7 @@ import type {
   Stats,
   CaseStatus,
   CaseState,
+  CaseNote,
   Metric,
   MetricKey,
   CaseBreakdownSlice,
@@ -151,6 +152,21 @@ export function deriveCasesFromDigest(body: any): CaseStatus[] {
       activity?.lastActivity || r.lastActivity || ""
     ).slice(0, 10);
     const isArrest = /arrest/i.test(String(r.state || ""));
+    // `notes` is absent unless the investigator opted into notes sharing.
+    // Normalize defensively: an older investigator build, or a row that
+    // predates the opt-in, simply yields undefined and the UI hides the
+    // section rather than rendering an empty content panel.
+    const notes: CaseNote[] | undefined = Array.isArray(r.notes)
+      ? r.notes
+          .map((n: any) => ({
+            date: String(n?.date || ""),
+            text: String(n?.text || ""),
+            truncated: Boolean(n?.truncated),
+            edited: Boolean(n?.edited),
+            attachments: Number(n?.attachments) || 0,
+          }))
+          .filter((n: CaseNote) => n.text)
+      : undefined;
     return {
       caseNumber: String(r.caseNumber || "—"),
       detective: String(r.assignee || "—"),
@@ -163,6 +179,7 @@ export function deriveCasesFromDigest(body: any): CaseStatus[] {
       lastActivityKind: isArrest ? "Arrest" : "New Case",
       lastActivityDate,
       activity,
+      ...(notes && notes.length ? { notes } : {}),
     };
   });
 }

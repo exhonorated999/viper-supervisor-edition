@@ -86,6 +86,24 @@ export interface CaseActivity {
   events: CaseActivityEvent[];
 }
 
+/**
+ * One investigator-written case note, received ONLY when the investigator has
+ * opted into Settings → Supervisor Link → Case Notes Sharing on their device.
+ *
+ * This is the only shape in the mirror that carries case CONTENT rather than
+ * metadata, so it is kept as its own type and rendered in its own visually
+ * quarantined section — never merged into the metadata activity feed.
+ * Attachment bytes/filenames and assigned-person names are stripped at the
+ * source and never arrive here.
+ */
+export interface CaseNote {
+  date: string; // ISO datetime
+  text: string; // plain text, markup stripped at the source
+  truncated: boolean; // source text exceeded the per-note cap
+  edited: boolean;
+  attachments: number; // COUNT ONLY — no files, no filenames
+}
+
 /** Read-only case record mirrored from an investigator device. */
 export interface CaseStatus {
   caseNumber: string;
@@ -100,6 +118,8 @@ export interface CaseStatus {
   lastActivityDate: string; // ISO date
   /** Redacted activity feed pushed from the investigator (optional). */
   activity?: CaseActivity;
+  /** Case note text — present only when the investigator opted in. */
+  notes?: CaseNote[];
 }
 
 /** Aggregated workload row for one investigator. */

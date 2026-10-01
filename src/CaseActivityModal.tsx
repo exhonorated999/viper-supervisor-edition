@@ -1,4 +1,4 @@
-import type { CaseStatus, CaseActivityEvent } from "./types";
+import type { CaseStatus, CaseActivityEvent, CaseNote } from "./types";
 
 const LANE_META: Record<string, { label: string; color: string }> = {
   incident: { label: "Incident & Reports", color: "#f87171" },
@@ -41,6 +41,90 @@ function Sparkline({ data }: { data: { week: string; count: number }[] }) {
   );
 }
 
+/**
+ * Case notes are the ONLY content (as opposed to metadata) that can reach this
+ * dashboard, and only when the investigator opted in on their device. It gets
+ * its own panel, visually separated from the metadata feed, so a supervisor is
+ * never confused about which parts of this screen are redacted and which are
+ * the investigator's own words. Text is already plain at the source — render
+ * it as text, never as HTML.
+ */
+function NotesSection({ notes }: { notes: CaseNote[] }) {
+  return (
+    <>
+      <div
+        className="section-label"
+        style={{ margin: "18px 0 8px", color: "var(--amber, #fbbf24)" }}
+      >
+        Case Notes · investigator content ({notes.length})
+      </div>
+      <div
+        style={{
+          fontSize: 11,
+          lineHeight: 1.5,
+          color: "var(--text-dim)",
+          background: "rgba(245,158,11,.08)",
+          border: "1px solid rgba(245,158,11,.30)",
+          borderRadius: 8,
+          padding: "8px 10px",
+          marginBottom: 10,
+        }}
+      >
+        Shared by the investigator's explicit opt-in. Attachments and
+        assigned-person names are not transmitted.
+      </div>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {notes.map((n, i) => (
+          <li
+            key={i}
+            style={{
+              borderLeft: "2px solid rgba(245,158,11,.45)",
+              padding: "2px 0 2px 10px",
+              marginBottom: 12,
+            }}
+          >
+            <div
+              className="activity-meta"
+              style={{ display: "flex", gap: 6, flexWrap: "wrap" }}
+            >
+              <span>{n.date ? fmtDate(n.date) : "—"}</span>
+              {n.edited && (
+                <>
+                  <span>·</span>
+                  <span>edited</span>
+                </>
+              )}
+              {n.attachments > 0 && (
+                <>
+                  <span>·</span>
+                  <span>
+                    {n.attachments} attachment
+                    {n.attachments === 1 ? "" : "s"} (not sent)
+                  </span>
+                </>
+              )}
+            </div>
+            <div
+              style={{
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+                fontSize: 13,
+                lineHeight: 1.55,
+                marginTop: 4,
+              }}
+            >
+              {n.text}
+              {n.truncated && (
+                <span style={{ color: "var(--text-dim)" }}> [truncated]</span>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export default function CaseActivityModal({
   caseItem,
   onClose,
@@ -51,6 +135,7 @@ export default function CaseActivityModal({
   const act = caseItem.activity;
   const events: CaseActivityEvent[] = act?.events || [];
   const t = act?.totals;
+  const notes: CaseNote[] = caseItem.notes || [];
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -73,8 +158,7 @@ export default function CaseActivityModal({
               No activity feed for this case. The investigator hasn't pushed an
               activity-enabled digest yet.
             </div>
-          ) : (
-            <>
+          ) : (            <>
               <dl className="kv">
                 <dt>Detective</dt>
                 <dd>{caseItem.detective}</dd>
@@ -142,6 +226,10 @@ export default function CaseActivityModal({
               )}
             </>
           )}
+
+          {/* Rendered outside the activity branch on purpose: a case can carry
+              notes even if no activity-enabled digest has landed yet. */}
+          {notes.length > 0 && <NotesSection notes={notes} />}
         </div>
 
         <div className="modal-foot">
