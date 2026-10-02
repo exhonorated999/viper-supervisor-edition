@@ -1129,6 +1129,70 @@ button {
 .modal-close:hover {
   color: #fff;
 }
+
+/* ---- Resizable variant -------------------------------------------------
+   Opt-in via `modal modal--resizable`. The plain .modal scrolls as one
+   block; once a panel can be dragged larger that is the wrong behaviour,
+   because the title and the action buttons would scroll out of reach. So
+   this variant pins the head and foot and scrolls only the body.
+
+   `overflow: hidden` is not cosmetic — `resize` is ignored on an element
+   whose overflow is visible. Min sizes keep the panel usable if someone
+   drags it to nothing; max sizes keep it on screen. */
+.modal--resizable {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  resize: both;
+  position: relative; /* anchors the grip decoration below */
+  height: min(620px, 88vh);
+  min-width: 380px;
+  min-height: 280px;
+  max-width: 96vw;
+  max-height: 92vh;
+}
+.modal--resizable .modal-head,
+.modal--resizable .modal-foot {
+  flex: 0 0 auto;
+}
+/* The header is the move handle. touch-action:none stops the browser from
+   claiming the gesture as a scroll/pan before pointermove fires. */
+.modal--resizable .modal-head {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+.modal--resizable .modal-head .modal-close {
+  cursor: pointer;
+}
+.modal--resizable .modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The native resize handle is all but invisible on a dark panel, so draw a
+   grip over it. pointer-events:none keeps the real handle clickable — this
+   is decoration only, not a second control. */
+.modal--resizable::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    transparent 0 42%, var(--border) 42% 54%,
+    transparent 54% 66%, var(--border) 66% 78%,
+    transparent 78% 100%
+  );
+  opacity: 0.9;
+}
+.modal--resizable:hover::after {
+  opacity: 1;
+}
 .kv {
   display: grid;
   grid-template-columns: 130px 1fr;

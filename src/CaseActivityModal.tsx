@@ -1,4 +1,145 @@
+import { useEffect, useRef } from "react";
 import type { CaseStatus, CaseActivityEvent, CaseNote } from "./types";
+
+const EDGE = 8; // keep this much panel on screen at all times
+
+function clamp(v: number, lo: number, hi: number) {
+  return Math.min(Math.max(v, lo), hi);
+}
+
+/**
+ * Makes a panel user-resizable (CSS `resize: both`), movable by dragging its
+ * header, and remembers the size between opens.
+ *
+ * Why the panel is pinned with position:fixed instead of staying a centered
+ * grid item: while centered, growing the box by N px moves each edge by only
+ * N/2, so the resize corner slides away from the cursor mid-drag. Pinned, the
+ * corner tracks the pointer 1:1 — but it also means the panel only grows
+ * right/down, so it needs a way to be moved and re-centered. Hence the header
+ * drag and the double-click-to-center below.
+ *
+ * The stored size is clamped to the CURRENT viewport on restore, not just on
+ * save: a supervisor who sizes this on a desktop monitor and later opens the
+ * same app on a laptop would otherwise get a panel larger than the screen,
+ * with the Done button off the bottom edge.
+ *
+ * Position is deliberately NOT remembered. Size is a reading preference;
+ * position is usually incidental, and restoring a stale one risks opening the
+ * panel somewhere the supervisor does not expect to find it.
+ */
+function useResizablePanel(storageKey: string) {
+  const ref = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const { w, h } = JSON.parse(raw) as { w?: number; h?: number };
+        if (w) el.style.width = clamp(w, 380, window.innerWidth * 0.96) + "px";
+        if (h) el.style.height = clamp(h, 280, window.innerHeight * 0.92) + "px";
+      }
+    } catch {
+      /* unreadable or absent — fall back to the CSS default size */
+    }
+
+    // Take it out of the overlay's centering flow and place it ourselves.
+    el.style.position = "fixed";
+    el.style.margin = "0";
+
+    const center = () => {
+      const r = el.getBoundingClientRect();
+      el.style.left = Math.max(EDGE, Math.round((window.innerWidth - r.width) / 2)) + "px";
+      el.style.top = Math.max(EDGE, Math.round((window.innerHeight - r.height) / 2)) + "px";
+    };
+    center();
+
+    // ── Drag to move, by the header ──────────────────────────────────────
+    const head = el.querySelector<HTMLElement>(".modal-head");
+    let startX = 0, startY = 0, baseL = 0, baseT = 0, dragging = false;
+
+    const onDown = (e: PointerEvent) => {
+      // Let the close button (and anything else interactive) win.
+      if ((e.target as HTMLElement).closest("button")) return;
+      const r = el.getBoundingClientRect();
+      dragging = true;
+      startX = e.clientX; startY = e.clientY;
+      baseL = r.left; baseT = r.top;
+      head?.setPointerCapture(e.pointerId);
+      document.body.style.userSelect = "none";
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (!dragging) return;
+      const r = el.getBoundingClientRect();
+      el.style.left =
+        clamp(baseL + (e.clientX - startX), EDGE, Math.max(EDGE, window.innerWidth - r.width - EDGE)) + "px";
+      el.style.top =
+        clamp(baseT + (e.clientY - startY), EDGE, Math.max(EDGE, window.innerHeight - r.height - EDGE)) + "px";
+    };
+
+    const onUp = (e: PointerEvent) => {
+      if (!dragging) return;
+      dragging = false;
+      document.body.style.userSelect = "";
+      try { head?.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+    };
+
+    head?.addEventListener("pointerdown", onDown);
+    head?.addEventListener("pointermove", onMove);
+    head?.addEventListener("pointerup", onUp);
+    head?.addEventListener("pointercancel", onUp);
+    head?.addEventListener("dblclick", center);
+
+    // If the window changes size under a panel that was dragged to an edge,
+    // pull it back into view rather than stranding it half off-screen.
+    const onWinResize = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > window.innerWidth - EDGE * 2 || r.height > window.innerHeight - EDGE * 2) {
+        el.style.width = ""; el.style.height = "";
+      }
+      const r2 = el.getBoundingClientRect();
+      el.style.left = clamp(r2.left, EDGE, Math.max(EDGE, window.innerWidth - r2.width - EDGE)) + "px";
+      el.style.top = clamp(r2.top, EDGE, Math.max(EDGE, window.innerHeight - r2.height - EDGE)) + "px";
+    };
+    window.addEventListener("resize", onWinResize);
+
+    // Debounced: a resize drag fires this continuously, and we only care where
+    // it ends up.
+    let timer: number | undefined;
+    const ro = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const r = el.getBoundingClientRect();
+        try {
+          localStorage.setItem(
+            storageKey,
+            JSON.stringify({ w: Math.round(r.width), h: Math.round(r.height) })
+          );
+        } catch {
+          /* quota / unavailable — size just won't persist */
+        }
+      }, 250);
+    });
+    ro.observe(el);
+
+    return () => {
+      window.clearTimeout(timer);
+      ro.disconnect();
+      window.removeEventListener("resize", onWinResize);
+      head?.removeEventListener("pointerdown", onDown);
+      head?.removeEventListener("pointermove", onMove);
+      head?.removeEventListener("pointerup", onUp);
+      head?.removeEventListener("pointercancel", onUp);
+      head?.removeEventListener("dblclick", center);
+      document.body.style.userSelect = "";
+    };
+  }, [storageKey]);
+
+  return ref;
+}
 
 const LANE_META: Record<string, { label: string; color: string }> = {
   incident: { label: "Incident & Reports", color: "#f87171" },
@@ -136,11 +277,23 @@ export default function CaseActivityModal({
   const events: CaseActivityEvent[] = act?.events || [];
   const t = act?.totals;
   const notes: CaseNote[] = caseItem.notes || [];
+  // One shared key, not per-case: a supervisor sizing this panel is setting a
+  // reading preference, not something they want to redo for every case.
+  const panelRef = useResizablePanel("viper.supervisor.modalSize.caseActivity");
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 640 }}>
-        <div className="modal-head">
+      {/* No inline maxWidth here — it would cap the drag. Sizing lives in
+          .modal--resizable so the user's dragged width can exceed the default. */}
+      <div
+        ref={panelRef}
+        className="modal modal--resizable"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className="modal-head"
+          title="Drag to move · double-click to re-center · drag the bottom-right corner to resize"
+        >
           <div>
             <div className="ops-id">{caseItem.caseNumber}</div>
             <h2 className="panel-title" style={{ marginTop: 4 }}>
