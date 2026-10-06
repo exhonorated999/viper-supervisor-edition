@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { CaseStatus, CaseActivityEvent, CaseNote } from "./types";
+import type { CaseStatus, CaseActivityEvent, CaseNote, SharedTask } from "./types";
 
 const EDGE = 8; // keep this much panel on screen at all times
 
@@ -160,6 +160,29 @@ const fmtDate = (iso: string) => {
   }
 };
 
+/**
+ * Tasks carry a real instant, but an all-day task ("Court — Thursday") was
+ * entered without a time and midnight is noise, so the time is shown only
+ * when the investigator actually set one.
+ */
+const fmtDue = (iso: string, allDay: boolean) => {
+  try {
+    const d = new Date(iso);
+    const date = d.toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+    if (allDay) return date;
+    return `${date} ${d.toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    })}`;
+  } catch {
+    return iso.slice(0, 10);
+  }
+};
+
 function Sparkline({ data }: { data: { week: string; count: number }[] }) {
   if (!data.length) return null;
   const max = Math.max(...data.map((d) => d.count), 1);
@@ -266,6 +289,124 @@ function NotesSection({ notes }: { notes: CaseNote[] }) {
   );
 }
 
+/**
+ * Shared tasks for one case. A second content payload with its own
+ * investigator opt-in, so it renders in its own quarantined panel rather than
+ * being merged with the notes — a supervisor should be able to tell at a
+ * glance which switch produced which block.
+ *
+ * Overdue is computed here rather than sent, so the flag stays correct as the
+ * clock advances past a digest that may be hours or days old.
+ */
+export function TasksSection({ tasks }: { tasks: SharedTask[] }) {
+  const now = Date.now();
+  const open = tasks.filter((t) => !t.completed);
+  const done = tasks.filter((t) => t.completed);
+
+  return (
+    <>
+      <div
+        className="section-label"
+        style={{ margin: "18px 0 8px", color: "var(--amber, #fbbf24)" }}
+      >
+        Task List · investigator content ({open.length} open
+        {done.length ? `, ${done.length} recently completed` : ""})
+      </div>
+      <div
+        style={{
+          fontSize: 11,
+          lineHeight: 1.5,
+          color: "var(--text-dim)",
+          background: "rgba(245,158,11,.08)",
+          border: "1px solid rgba(245,158,11,.30)",
+          borderRadius: 8,
+          padding: "8px 10px",
+          marginBottom: 10,
+        }}
+      >
+        Shared by the investigator's explicit opt-in. Attached file names are
+        not transmitted.
+      </div>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {tasks.map((t, i) => {
+          const overdue = !t.completed && !!t.due && Date.parse(t.due) < now;
+          return (
+            <li
+              key={i}
+              style={{
+                borderLeft: `2px solid ${
+                  overdue ? "rgba(239,83,80,.65)" : "rgba(245,158,11,.45)"
+                }`,
+                padding: "2px 0 2px 10px",
+                marginBottom: 12,
+                opacity: t.completed ? 0.6 : 1,
+              }}
+            >
+              <div
+                className="activity-meta"
+                style={{ display: "flex", gap: 6, flexWrap: "wrap" }}
+              >
+                <span>{t.due ? fmtDue(t.due, t.allDay) : "No due date"}</span>
+                {overdue && (
+                  <>
+                    <span>·</span>
+                    <span style={{ color: "var(--red, #ef5350)" }}>overdue</span>
+                  </>
+                )}
+                {t.priority === "high" && (
+                  <>
+                    <span>·</span>
+                    <span style={{ color: "var(--amber, #fbbf24)" }}>high priority</span>
+                  </>
+                )}
+                {t.completed && (
+                  <>
+                    <span>·</span>
+                    <span>
+                      completed{t.completedAt ? ` ${fmtDate(t.completedAt)}` : ""}
+                    </span>
+                  </>
+                )}
+                {t.attachments > 0 && (
+                  <>
+                    <span>·</span>
+                    <span>attachment (not sent)</span>
+                  </>
+                )}
+              </div>
+              <div
+                style={{
+                  fontSize: 13,
+                  lineHeight: 1.5,
+                  marginTop: 4,
+                  wordBreak: "break-word",
+                  textDecoration: t.completed ? "line-through" : "none",
+                }}
+              >
+                {t.title}
+              </div>
+              {t.notes && (
+                <div
+                  style={{
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    fontSize: 12,
+                    lineHeight: 1.5,
+                    marginTop: 3,
+                    color: "var(--text-dim)",
+                  }}
+                >
+                  {t.notes}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 export default function CaseActivityModal({
   caseItem,
   onClose,
@@ -277,6 +418,7 @@ export default function CaseActivityModal({
   const events: CaseActivityEvent[] = act?.events || [];
   const t = act?.totals;
   const notes: CaseNote[] = caseItem.notes || [];
+  const tasks: SharedTask[] = caseItem.tasks || [];
   // One shared key, not per-case: a supervisor sizing this panel is setting a
   // reading preference, not something they want to redo for every case.
   const panelRef = useResizablePanel("viper.supervisor.modalSize.caseActivity");
@@ -381,7 +523,10 @@ export default function CaseActivityModal({
           )}
 
           {/* Rendered outside the activity branch on purpose: a case can carry
-              notes even if no activity-enabled digest has landed yet. */}
+              notes or tasks even if no activity-enabled digest has landed yet.
+              Tasks come first — "what is coming up" is the more time-sensitive
+              read, and notes can run long enough to bury it. */}
+          {tasks.length > 0 && <TasksSection tasks={tasks} />}
           {notes.length > 0 && <NotesSection notes={notes} />}
         </div>
 

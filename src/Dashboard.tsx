@@ -24,6 +24,7 @@ import type {
   OpsPlan,
   Alert,
   MetricKey,
+  UpcomingTask,
 } from "./types";
 import OpsPlanModal from "./OpsPlanModal";
 import StatCards from "./StatCards";
@@ -105,6 +106,7 @@ export default function Dashboard() {
   const [lastSync, setLastSync] = useState<number | null>(null);
   const [trendRange, setTrendRange] = useState<TrendRange>("month");
   const [rangeOpen, setRangeOpen] = useState(false);
+  const [tasks, setTasks] = useState<UpcomingTask[]>([]);
 
   const loadAll = () => {
     dataService.getStats().then(setStats);
@@ -115,6 +117,7 @@ export default function Dashboard() {
     dataService.getAlerts().then(setAlerts);
     dataService.getSupervisor().then(setSupervisor);
     dataService.getMetricPeriods().then(setPeriods);
+    dataService.getUpcomingTasks().then(setTasks);
     setLastSync(Date.now());
   };
 
@@ -149,6 +152,7 @@ export default function Dashboard() {
         dataService.getCases().then(setCases);
         dataService.getWorkload().then(setWorkload);
         dataService.getMetricPeriods().then(setPeriods);
+        dataService.getUpcomingTasks().then(setTasks);
         setLastSync(Date.now());
         if (d?.dtype === "stats") {
           setFlash(`Stats snapshot received · ${d.from || "investigator"}`);
@@ -580,6 +584,9 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {/* ---------- UPCOMING TASKS ---------- */}
+      <UpcomingTasksPanel tasks={tasks} />
+
       {/* ---------- ASSIGN / REPORTS / SIGN-OFFS ---------- */}
       <div className="grid row rise" style={{ animationDelay: "240ms" }}>
         <AssignCase />
@@ -653,6 +660,113 @@ function ActivityGlyph({ kind }: { kind: CaseStatus["lastActivityKind"] }) {
     case "Closed": return <IconFolderCheck size={16} />;
     default: return <IconFolderOpen size={16} />;
   }
+}
+/**
+ * Unit-wide view of everything investigators have opted to share from their
+ * task lists — the answer to "does anyone have court this week".
+ *
+ * Shows a bounded slice, not the whole list: this is a dashboard glance, and
+ * the full detail lives on each case. Standalone reminders (no case attached)
+ * are the ones that most often matter here, so they are labelled rather than
+ * hidden.
+ *
+ * Renders nothing at all when no one has shared tasks. An empty panel would
+ * imply "nobody has anything scheduled", which is a very different and
+ * potentially dangerous claim from "nobody has turned this on".
+ */
+function UpcomingTasksPanel({ tasks }: { tasks: UpcomingTask[] }) {
+  const LIMIT = 8;
+  if (!tasks.length) return null;
+
+  const now = Date.now();
+  const open = tasks.filter((t) => !t.completed);
+  const overdue = open.filter((t) => t.due && Date.parse(t.due) < now).length;
+  const shown = tasks.slice(0, LIMIT);
+
+  const fmt = (t: UpcomingTask) => {
+    if (!t.due) return "No due date";
+    const d = new Date(t.due);
+    const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    if (t.allDay) return date;
+    return `${date} ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  };
+
+  return (
+    <div className="grid row rise" style={{ animationDelay: "200ms" }}>
+      <div className="panel col-12">
+        <div className="panel-head">
+          <div className="panel-title">
+            Upcoming Tasks
+            <span style={{ color: "var(--text-dim)", fontWeight: 400, marginLeft: 8, fontSize: 12 }}>
+              shared by investigator opt-in
+            </span>
+          </div>
+          <span style={{ fontSize: 12, color: overdue ? "var(--red, #ef5350)" : "var(--text-dim)" }}>
+            {open.length} open{overdue ? ` · ${overdue} overdue` : ""}
+          </span>
+        </div>
+
+        <table className="table">
+          <thead>
+            <tr>
+              <th style={{ width: 130 }}>Due</th>
+              <th>Task</th>
+              <th style={{ width: 150 }}>Investigator</th>
+              <th style={{ width: 130 }}>Case</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((t) => {
+              const isOverdue = !t.completed && !!t.due && Date.parse(t.due) < now;
+              return (
+                <tr key={t.id} style={{ opacity: t.completed ? 0.55 : 1 }}>
+                  <td
+                    style={{
+                      color: isOverdue ? "var(--red, #ef5350)" : "var(--text-dim)",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {fmt(t)}
+                  </td>
+                  <td>
+                    <span
+                      style={{
+                        textDecoration: t.completed ? "line-through" : "none",
+                      }}
+                    >
+                      {t.title}
+                    </span>
+                    {t.priority === "high" && !t.completed && (
+                      <span style={{ color: "var(--amber, #fbbf24)", fontSize: 11, marginLeft: 8 }}>
+                        high
+                      </span>
+                    )}
+                    {t.completed && (
+                      <span style={{ color: "var(--text-faint)", fontSize: 11, marginLeft: 8 }}>
+                        done
+                      </span>
+                    )}
+                  </td>
+                  <td style={{ color: "var(--text-dim)" }}>{t.detective}</td>
+                  <td style={{ color: "var(--text-dim)" }}>
+                    {t.caseNumber || (
+                      <span style={{ color: "var(--text-faint)" }}>— no case</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+
+        {tasks.length > LIMIT && (
+          <div style={{ color: "var(--text-dim)", fontSize: 12, paddingTop: 10 }}>
+            +{tasks.length - LIMIT} more · open a case to see its full task list
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function AlertGlyph({ category }: { category: Alert["category"] }) {

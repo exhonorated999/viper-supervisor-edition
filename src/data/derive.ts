@@ -19,6 +19,8 @@ import type {
   CaseStatus,
   CaseState,
   CaseNote,
+  SharedTask,
+  UpcomingTask,
   Metric,
   MetricKey,
   CaseBreakdownSlice,
@@ -142,9 +144,34 @@ export function deriveStatsFromDelivery(body: any): Stats {
   };
 }
 
+/**
+ * Normalise the optional `tasks` array on a digest row (or the top-level
+ * `unassignedTasks`). Defensive in the same way the notes mapper is: an older
+ * investigator build, or a device with Task Sharing off, simply sends nothing
+ * and we return undefined so the UI hides the section instead of rendering an
+ * empty content panel.
+ */
+function normalizeTasks(raw: any): SharedTask[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out = raw
+    .map((t: any) => ({
+      title: String(t?.title || ""),
+      // Omit rather than carry an empty string, so `n.notes &&` checks in the
+      // UI stay honest.
+      notes: t?.notes ? String(t.notes) : undefined,
+      due: String(t?.due || ""),
+      allDay: t?.allDay !== false,
+      priority: String(t?.priority || "medium").toLowerCase(),
+      completed: Boolean(t?.completed),
+      completedAt: String(t?.completedAt || ""),
+      attachments: Number(t?.attachments) || 0,
+    }))
+    .filter((t: SharedTask) => t.title);
+  return out.length ? out : undefined;
+}
+
 /** Map a pushed case-status digest body into CaseStatus rows. */
-export function deriveCasesFromDigest(body: any): CaseStatus[] {
-  const rows: any[] = Array.isArray(body?.rows) ? body.rows : [];
+export function deriveCasesFromDigest(body: any): CaseStatus[] {  const rows: any[] = Array.isArray(body?.rows) ? body.rows : [];
   return rows.map((r) => {
     const activity = r.activity && typeof r.activity === "object" ? r.activity : undefined;
     const latest = activity?.events?.[0];
@@ -167,6 +194,7 @@ export function deriveCasesFromDigest(body: any): CaseStatus[] {
           }))
           .filter((n: CaseNote) => n.text)
       : undefined;
+    const tasks = normalizeTasks(r.tasks);
     return {
       caseNumber: String(r.caseNumber || "—"),
       detective: String(r.assignee || "—"),
@@ -180,6 +208,7 @@ export function deriveCasesFromDigest(body: any): CaseStatus[] {
       lastActivityDate,
       activity,
       ...(notes && notes.length ? { notes } : {}),
+      ...(tasks ? { tasks } : {}),
     };
   });
 }
@@ -517,4 +546,81 @@ export function aggregateMetricPeriods(deliveries: any[]): PeriodMetrics {
   result.hasPeriodData = sawPeriods;
   result.staleSenders = stale;
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Upcoming tasks (unit-wide)
+//
+// Task Sharing is opt-in per investigator, so at any moment some devices send
+// tasks and some do not. This aggregator takes the newest case-status digest
+// PER SENDER — never just the single newest overall, which would show one
+// investigator's calendar and silently hide everyone else's — and flattens
+// both the per-case tasks and the standalone ones into a single sorted list.
+// ---------------------------------------------------------------------------
+
+/** Reduce the inbox to the most-recent caseStatus delivery per sender device. */
+function latestDigestPerSender(deliveries: any[]): any[] {
+  const digests = (Array.isArray(deliveries) ? deliveries : [])
+    .filter((d) => d && d.dtype === "caseStatus" && d.body)
+    .sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
+
+  const latest = new Map<string, any>();
+  for (const d of digests) {
+    const sender = String(d.fromDeviceId || d.from || d.id);
+    if (!latest.has(sender)) latest.set(sender, d);
+  }
+  return [...latest.values()];
+}
+
+/**
+ * Flatten every shared task across the unit into one list for the dashboard
+ * panel.
+ *
+ * Ordering is deliberately not just "soonest first": an open task that is
+ * already overdue outranks one due tomorrow, and completed items sink to the
+ * bottom regardless of date. Undated tasks sort after dated ones — they are
+ * real work, but they answer "what is outstanding", not "what is coming up".
+ */
+export function aggregateUpcomingTasks(deliveries: any[]): UpcomingTask[] {
+  const out: UpcomingTask[] = [];
+
+  for (const d of latestDigestPerSender(deliveries)) {
+    // The sender's display name is the best attribution available; per-case
+    // rows can override it with their own assignee.
+    const sender = String(d.from || d.fromDeviceId || "Investigator");
+    const rows: any[] = Array.isArray(d.body?.rows) ? d.body.rows : [];
+
+    rows.forEach((r, ri) => {
+      const tasks = normalizeTasks(r?.tasks);
+      if (!tasks) return;
+      const caseNumber = String(r.caseNumber || "") || null;
+      const who = String(r.assignee || sender);
+      tasks.forEach((t, ti) => {
+        out.push({ ...t, id: `${d.id || sender}:${ri}:${ti}`, detective: who, caseNumber });
+      });
+    });
+
+    const loose = normalizeTasks(d.body?.unassignedTasks);
+    if (loose) {
+      loose.forEach((t, ti) => {
+        out.push({ ...t, id: `${d.id || sender}:u:${ti}`, detective: sender, caseNumber: null });
+      });
+    }
+  }
+
+  const now = Date.now();
+  const rank = (t: UpcomingTask) => {
+    if (t.completed) return 3;
+    if (!t.due) return 2;
+    return Date.parse(t.due) < now ? 0 : 1; // overdue first, then upcoming
+  };
+
+  return out.sort((a, b) => {
+    const ra = rank(a), rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    // Within "completed", newest-closed first; everywhere else, soonest first.
+    if (ra === 3) return String(b.completedAt).localeCompare(String(a.completedAt));
+    if (ra === 2) return a.title.localeCompare(b.title);
+    return String(a.due).localeCompare(String(b.due));
+  });
 }

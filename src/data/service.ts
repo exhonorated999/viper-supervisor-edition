@@ -17,6 +17,7 @@ import type {
   InvestigatorWorkload,
   OpsPlan,
   Alert,
+  UpcomingTask,
 } from "../types";
 import {
   mockStats,
@@ -30,7 +31,7 @@ import { lanClient } from "../lan/client";
 import { loadIdentity, saveIdentity } from "./identity";
 import type { SupervisorIdentity } from "./identity";
 import { getDeviceKey, getDeviceIdSync } from "../lan/devicekey";
-import { deriveStatsFromDelivery, deriveCasesFromDigest, deriveWorkloadFromDigest, deriveOpsPlanFromDelivery, aggregateMetricPeriods } from "./derive";
+import { deriveStatsFromDelivery, deriveCasesFromDigest, deriveWorkloadFromDigest, deriveOpsPlanFromDelivery, aggregateMetricPeriods, aggregateUpcomingTasks } from "./derive";
 import { emptyPeriodMetrics, type PeriodMetrics } from "./periods";
 
 export type { PeriodMetrics, PeriodKey, SecondaryPeriod } from "./periods";
@@ -87,6 +88,7 @@ type Cache = {
   alerts?: Alert[];
   metricValues?: Record<string, number>;
   metricPeriods?: PeriodMetrics;
+  upcomingTasks?: UpcomingTask[];
 };
 
 let cache: Cache = loadCache();
@@ -261,6 +263,28 @@ export const dataService = {
   },
   getAlerts() {
     return read("get:alerts", "alerts", mockAlerts);
+  },
+
+  /**
+   * Unit-wide shared task list for the Upcoming Tasks panel.
+   *
+   * Deliberately falls back to an EMPTY list rather than mock data. Every
+   * other panel can show sample rows harmlessly, but fabricated court dates
+   * and interview deadlines are the kind of thing a supervisor could act on,
+   * so an empty state ("no investigator has shared tasks") is the only honest
+   * answer when nothing has been pushed.
+   */
+  async getUpcomingTasks(): Promise<UpcomingTask[]> {
+    await lanClient.waitForConnected(2500);
+    try {
+      const deliveries = await lanClient.request<Delivery[]>("get:deliveries");
+      const list = aggregateUpcomingTasks(deliveries);
+      cache.upcomingTasks = list;
+      persist();
+      return list;
+    } catch {
+      return cache.upcomingTasks ?? [];
+    }
   },
 
   /**

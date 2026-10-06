@@ -16,6 +16,7 @@
 //
 // Run:  npx tsx scripts\seed-sample-push.mts
 //       npx tsx scripts\seed-sample-push.mts --no-notes   (opt-in OFF payload)
+//       npx tsx scripts\seed-sample-push.mts --no-tasks   (task opt-in OFF)
 // ---------------------------------------------------------------------------
 import path from "node:path";
 import fs from "node:fs";
@@ -30,6 +31,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.LAN_PORT || 7071);
 const URL = `ws://127.0.0.1:${PORT}`;
 const WITH_NOTES = !process.argv.includes("--no-notes");
+const WITH_TASKS = !process.argv.includes("--no-tasks");
 
 const IDENT = { name: "Det. Justin Moyer", badge: "771", unit: "Investigations" };
 
@@ -135,6 +137,33 @@ const note = (daysAgo: number, text: string, extra: Partial<{ edited: boolean; a
   attachments: extra.attachments ?? 0,
 });
 
+/**
+ * Sample task in POST-REDACTION shape — i.e. what collectSharedTasks() in
+ * VIPER emits. `daysOut` is negative for something already past due, which is
+ * the state the dashboard most needs to surface. `hour` omitted means the
+ * investigator never entered a time, so it rides as an all-day item.
+ */
+const task = (
+  daysOut: number,
+  title: string,
+  extra: Partial<{ hour: number; min: number; notes: string; priority: string; completed: boolean; attachments: number }> = {}
+) => {
+  const allDay = extra.hour === undefined;
+  // All-day items are stamped end-of-day, matching what collectSharedTasks()
+  // emits: "sometime that day" is not late until the day is gone.
+  const due = allDay ? iso(-daysOut, 23, 59) : iso(-daysOut, extra.hour, extra.min ?? 0);
+  return {
+    title,
+    notes: extra.notes,
+    due,
+    allDay,
+    priority: extra.priority ?? "medium",
+    completed: extra.completed ?? false,
+    completedAt: extra.completed ? due : "",
+    attachments: extra.attachments ?? 0,
+  };
+};
+
 // --- the sample cases ------------------------------------------------------
 // Written to look like real detective shorthand so the Case Notes panel is
 // judged on how it reads, not on lorem ipsum.
@@ -168,6 +197,13 @@ function buildCases() {
       lastActivity: iso(3).slice(0, 10),
       assignee: IDENT.name,
       activity: rollup(ev),
+      tasks: [
+        task(-2, "Subpoena full pawn transaction history", { hour: 9, priority: "high", notes: "Hit list only came back on the two tickets — need the whole window." }),
+        task(1, "Crime analysis meeting — 90-day radius comparison", { hour: 13, min: 30 }),
+        task(6, "Grand jury — testimony on the Hartley entry", { hour: 9, priority: "high" }),
+        task(19, "Victim follow-up: jewelry ID from the seized property", {}),
+        task(-5, "Second device returned to the lab for re-extraction", { completed: true, attachments: 1 }),
+      ],
       notes: [
         note(3, "Fourth entry confirmed same MO — rear slider pried, jewelry and small electronics only, nothing large taken. Pattern now holds across all four.\nRequested crime analysis pull a 90-day radius comparison."),
         note(9, "Pawn records returned. Two tickets inside the window match description of the Hartley items. Ticket holder has a prior for receiving stolen property.\nFollow-up: subpoena the full transaction history, not just the hits.", { edited: true }),
@@ -199,6 +235,11 @@ function buildCases() {
       lastActivity: iso(12).slice(0, 10),
       assignee: IDENT.name,
       activity: rollup(ev),
+      tasks: [
+        task(0, "Forensic accountant consult", { hour: 14, priority: "high", notes: "Bring the certified transfer schedule and the POA." }),
+        task(4, "Obtain original POA document from family attorney", { priority: "high" }),
+        task(27, "Case review with the DA — charging decision", { hour: 10 }),
+      ],
       notes: [
         note(12, "Bank returned the certified records. Thirty-one transfers over fourteen months, total just under $84,000. Transfers stop the week the family filed the complaint, which is telling.\nScheduling a forensic accountant consult before charging."),
         note(46, "Served the records warrant on the credit union. Compliance officer cooperative, estimated 10 business days for certified copies.\nReminder: the POA document itself is the crux here — need the original, not the scan.", { attachments: 1 }),
@@ -246,6 +287,11 @@ function buildCases() {
       lastActivity: iso(6).slice(0, 10),
       assignee: IDENT.name,
       activity: rollup(ev),
+      tasks: [
+        task(-1, "Re-canvass transit center with updated stills", { hour: 8, priority: "high" }),
+        task(0, "Daily contact with reporting parent", { hour: 17, priority: "high" }),
+        task(3, "Subpoena transit camera retention beyond 14 days", { priority: "high", notes: "Retention window closes — do not let this lapse." }),
+      ],
       notes: [
         note(6, "Possible sighting at the transit center, timestamp matches the tip. Pulled stills, quality is poor but build and jacket are consistent.\nNCMEC poster updated. Mother contacted daily as agreed."),
       ],
@@ -289,6 +335,11 @@ function buildCases() {
       lastActivity: iso(8).slice(0, 10),
       assignee: "Det. Brad Guith",
       activity: rollup(ev),
+      tasks: [
+        task(2, "Draft search warrant affidavit on existing PC", { hour: 11, priority: "high" }),
+        task(9, "CI debrief — corroborate the two new numbers", { hour: 15 }),
+        task(-8, "Prosecutor conference — scope of the phone extraction", { hour: 9, completed: true }),
+      ],
       notes: [
         note(8, "Consent refused at the door. Backed off, no exigency. Will write it up and seek a warrant on the existing probable cause instead.\nDo not re-approach without the warrant in hand."),
         note(22, "Extraction complete. Message threads corroborate the CI timeline almost to the day. Two additional phone numbers of interest identified.", { attachments: 4 }),
@@ -297,6 +348,22 @@ function buildCases() {
   }
 
   return cases;
+}
+
+/**
+ * Reminders that belong to no case — the "officer puts 'Court' in their task
+ * list" scenario this feature was built for. These ride beside the rows in
+ * `body.unassignedTasks`, which is the only way a dashboard-level entry can
+ * reach the supervisor at all.
+ */
+function buildUnassignedTasks() {
+  return [
+    task(1, "Court — Dept 3, 0900 (25-019903 trial call)", { hour: 9, priority: "high" }),
+    task(5, "Range qualification", { hour: 8 }),
+    task(12, "Annual ICAC refresher training — two days", {}),
+    task(-3, "Submit overtime slips for last pay period", { priority: "low" }),
+    task(-6, "Vehicle maintenance — unit 412", { completed: true }),
+  ];
 }
 
 function buildStats(cases: any[]) {
@@ -351,8 +418,12 @@ function resolveTargets(roster: any[]): string[] {
 async function main() {
   const cases = buildCases();
   if (!WITH_NOTES) for (const c of cases) delete c.notes;
+  if (!WITH_TASKS) for (const c of cases) delete c.tasks;
 
   const noteCount = cases.reduce((n, c) => n + ((c.notes || []).length), 0);
+  const unassignedTasks = WITH_TASKS ? buildUnassignedTasks() : [];
+  const taskCount =
+    cases.reduce((n, c) => n + ((c.tasks || []).length), 0) + unassignedTasks.length;
   const stats = buildStats(cases);
   const digest = {
     manifest: {
@@ -361,8 +432,14 @@ async function main() {
       count: cases.length,
       notesShared: WITH_NOTES,
       noteCount,
+      tasksShared: WITH_TASKS,
+      taskCount,
     },
-    body: { rows: cases },
+    // unassignedTasks is omitted entirely when the opt-in is off, mirroring
+    // what collectSharedTasks() does on the investigator side.
+    body: unassignedTasks.length
+      ? { rows: cases, unassignedTasks }
+      : { rows: cases },
   };
 
   const inv = new Client("investigator", IDENT);
@@ -391,9 +468,11 @@ async function main() {
   inv.close();
   console.log(
     `\nSeeded ${cases.length} cases` +
-    (WITH_NOTES ? ` with ${noteCount} case notes across 5 of them.` : " with NO notes (opt-in off).")
+    (WITH_NOTES ? ` with ${noteCount} case notes across 5 of them.` : " with NO notes (opt-in off).") +
+    (WITH_TASKS ? ` Shared ${taskCount} tasks (${unassignedTasks.length} not tied to a case).` : " No tasks (opt-in off).")
   );
   console.log("Open the dashboard -> Cases -> click a case to see the Case Activity modal.");
+  if (WITH_TASKS) console.log("Upcoming Tasks panel is on the Dashboard, under the alerts row.");
   setTimeout(() => process.exit(0), 150);
 }
 

@@ -178,12 +178,19 @@ export default function Cases() {
                 </td>
               </tr>
             )}
-            {filtered.map((c) => (
+            {filtered.map((c) => {
+              // A row opens if it has ANYTHING to show. Gating on `activity`
+              // alone (as this did) left a case that carried only opted-in
+              // notes or tasks permanently unclickable — the content arrived
+              // but there was no way to reach it.
+              const hasDetail =
+                !!c.activity || !!c.notes?.length || !!c.tasks?.length;
+              return (
               <tr
                 key={c.caseNumber}
-                onClick={() => c.activity && setActive(c)}
-                style={{ cursor: c.activity ? "pointer" : "default" }}
-                title={c.activity ? "View case activity" : undefined}
+                onClick={() => hasDetail && setActive(c)}
+                style={{ cursor: hasDetail ? "pointer" : "default" }}
+                title={hasDetail ? "View case activity" : undefined}
               >
                 <td style={{ fontWeight: 600 }}>{c.caseNumber}</td>
                 <td>{c.detective}</td>
@@ -217,6 +224,10 @@ export default function Cases() {
                     <span className="activity-badge" title="View case activity">
                       {c.activity.totals.total} events ›
                     </span>
+                  ) : hasDetail ? (
+                    <span className="activity-badge" title="View shared content">
+                      {c.tasks?.length ? `${c.tasks.length} tasks` : "notes"} ›
+                    </span>
                   ) : (
                     <span style={{ color: "var(--text-faint)" }}>—</span>
                   )}
@@ -227,7 +238,8 @@ export default function Cases() {
                     : "—"}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

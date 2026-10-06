@@ -104,6 +104,41 @@ export interface CaseNote {
   attachments: number; // COUNT ONLY — no files, no filenames
 }
 
+/**
+ * One investigator task, received ONLY when the investigator has opted into
+ * Settings → Supervisor Link → Task Sharing. A separate switch from notes, so
+ * this can be present while `notes` is absent and vice versa.
+ *
+ * Like CaseNote this carries the investigator's own words (title / notes), so
+ * it is rendered in its own quarantined section rather than merged into the
+ * redacted metadata feed. Attached file NAMES are stripped at the source —
+ * only the count survives.
+ */
+export interface SharedTask {
+  title: string;
+  notes?: string;
+  due: string; // ISO datetime, or "" for an undated task
+  allDay: boolean; // no wall-clock time was entered
+  priority: string; // high | medium | low
+  completed: boolean;
+  completedAt: string; // ISO datetime, or ""
+  attachments: number; // COUNT ONLY
+}
+
+/**
+ * A SharedTask lifted out of its case (or out of no case at all) and tagged
+ * with who it belongs to, for the unit-wide Upcoming Tasks panel.
+ *
+ * `caseNumber` is null for standalone reminders — a dashboard-level
+ * "Court — Thursday" has no case, and that is exactly the kind of entry a
+ * supervisor most wants to see.
+ */
+export interface UpcomingTask extends SharedTask {
+  id: string;
+  detective: string;
+  caseNumber: string | null;
+}
+
 /** Read-only case record mirrored from an investigator device. */
 export interface CaseStatus {
   caseNumber: string;
@@ -120,6 +155,8 @@ export interface CaseStatus {
   activity?: CaseActivity;
   /** Case note text — present only when the investigator opted in. */
   notes?: CaseNote[];
+  /** Task list — present only when the investigator opted in (separate switch). */
+  tasks?: SharedTask[];
 }
 
 /** Aggregated workload row for one investigator. */
