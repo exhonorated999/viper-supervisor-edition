@@ -558,7 +558,7 @@ export function aggregateMetricPeriods(deliveries: any[]): PeriodMetrics {
 // both the per-case tasks and the standalone ones into a single sorted list.
 // ---------------------------------------------------------------------------
 
-/** Reduce the inbox to the most-recent caseStatus delivery per sender device. */
+/** Reduce the inbox to the most-recent caseStatus delivery per sender. */
 function latestDigestPerSender(deliveries: any[]): any[] {
   const digests = (Array.isArray(deliveries) ? deliveries : [])
     .filter((d) => d && d.dtype === "caseStatus" && d.body)
@@ -566,7 +566,14 @@ function latestDigestPerSender(deliveries: any[]): any[] {
 
   const latest = new Map<string, any>();
   for (const d of digests) {
-    const sender = String(d.fromDeviceId || d.from || d.id);
+    // Key on the DISPLAY NAME, not the deviceId. A deviceId is per-install:
+    // an investigator who reinstalls, or moves to a new machine, arrives as a
+    // brand-new sender and their old digest never expires — so keying on it
+    // would show that person's entire calendar twice, forever. Two people in
+    // one unit sharing a display name is both rarer and immediately visible,
+    // whereas a silently doubled task list reads as real duplicate work.
+    // Fall back to the deviceId only when a push carries no name at all.
+    const sender = String(d.from || d.fromDeviceId || d.id).trim().toLowerCase();
     if (!latest.has(sender)) latest.set(sender, d);
   }
   return [...latest.values()];

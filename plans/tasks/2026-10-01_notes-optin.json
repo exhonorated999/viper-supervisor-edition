@@ -1,0 +1,32 @@
+[
+  {
+    "content": "[notes-1] settings.html: add Case Notes Sharing toggle UI in supervisorLinkCardBody",
+    "id": "1",
+    "status": "completed"
+  },
+  {
+    "content": "[notes-2] settings.html: add viperSupervisorShareNotes getter/setter/UI-sync script",
+    "id": "2",
+    "status": "completed"
+  },
+  {
+    "content": "[notes-3] supervisor-link-ui.js: htmlToPlainText + buildCaseNotes, gate on flag, dialog hint",
+    "id": "3",
+    "status": "completed"
+  },
+  {
+    "content": "[notes-4] Supervisor types.ts + derive.ts: CaseNote type, carry notes through digest",
+    "id": "4",
+    "status": "completed"
+  },
+  {
+    "content": "[notes-5] CaseActivityModal.tsx: render Case Notes section when present",
+    "id": "5",
+    "status": "completed"
+  },
+  {
+    "content": "[notes-6] Verify: node --check VIPER files, tsc --noEmit on Supervisor",
+    "id": "6",
+    "status": "completed"
+  }
+]

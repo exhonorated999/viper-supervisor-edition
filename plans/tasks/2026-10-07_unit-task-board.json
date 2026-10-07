@@ -1,0 +1,32 @@
+[
+  {
+    "id": "board-1",
+    "content": "[board-1] Explore officer calendar markup/CSS for parity",
+    "status": "completed"
+  },
+  {
+    "id": "board-2",
+    "content": "[board-2] src/data/taskColors.ts — stable per-investigator colour",
+    "status": "completed"
+  },
+  {
+    "id": "board-3",
+    "content": "[board-3] src/UnitTaskBoard.tsx — list + calendar + filter + day modal",
+    "status": "completed"
+  },
+  {
+    "id": "board-4",
+    "content": "[board-4] styles.css — .tb-* / .cal-* against supervisor palette",
+    "status": "completed"
+  },
+  {
+    "id": "board-5",
+    "content": "[board-5] Dashboard.tsx swap; remove dead UpcomingTasksPanel",
+    "status": "completed"
+  },
+  {
+    "id": "board-6",
+    "content": "[board-6] tsc + vite build + verify against seeded data",
+    "status": "completed"
+  }
+]
