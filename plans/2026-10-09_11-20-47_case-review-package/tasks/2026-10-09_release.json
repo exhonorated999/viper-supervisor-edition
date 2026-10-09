@@ -1,0 +1,32 @@
+[
+  {
+    "content": "[REL-0] Clear stale background procs; close running Electron apps",
+    "id": "1",
+    "status": "pending"
+  },
+  {
+    "content": "[REL-1] Supervisor: bump 0.1.4, commit, push master, tag v0.1.4 FIRST",
+    "id": "2",
+    "status": "pending"
+  },
+  {
+    "content": "[REL-2] Supervisor: npm run release; verify 4 assets + latest.yml hash",
+    "id": "3",
+    "status": "pending"
+  },
+  {
+    "content": "[REL-3] VIPER: merge feature/case-review -> master, bump 5.3.6, push, tag",
+    "id": "4",
+    "status": "pending"
+  },
+  {
+    "content": "[REL-4] VIPER: electron-builder --win --publish always; verify assets",
+    "id": "5",
+    "status": "pending"
+  },
+  {
+    "content": "[REL-5] Site: bump SUP_VERSION 0.1.4 + VIPER_VERSION 5.3.6 + meta strings",
+    "id": "6",
+    "status": "pending"
+  }
+]

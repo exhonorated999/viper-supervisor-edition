@@ -1,27 +1,32 @@
 [
   {
-    "content": "[P1-node] server.mjs: caseNumber+dtype on decision, offline decisionQueue, get:my:deliveries, size guard",
     "id": "1",
+    "content": "[P1] LAN node: caseReview dtype, size guard, decision payload + offline queue, get:my:deliveries",
     "status": "completed"
   },
   {
-    "content": "[P2-send] VIPER: generateCaseReportPDF returnPdf opt + openCaseReviewModal + sendCaseForReview + push dialog caseReview mode",
     "id": "2",
-    "status": "in_progress"
+    "content": "[P2] VIPER send: returnPdf/label on generateCaseReportPDF, Send for Review modal, caseReview push branch",
+    "status": "completed"
   },
   {
-    "content": "[P3-recv] VIPER: delivery:decision receiver, review inbox, bell section, case Overview log panel",
     "id": "3",
-    "status": "pending"
+    "content": "[P3] VIPER receive: decision store, toast, bell section, case Overview log + save merge",
+    "status": "completed"
   },
   {
-    "content": "[P4-sup] Supervisor: types/derive/service caseReview + CaseReview page + modal + App nav + Inbox guard + Dashboard panel",
     "id": "4",
-    "status": "in_progress"
+    "content": "[P4] Supervisor UI: Case Review page, modal, Dashboard fold-in, Inbox hardening",
+    "status": "completed"
   },
   {
-    "content": "[V] tsc/build, node --check, case-review-check.mts, aggregator-unaffected proof, regression suites",
     "id": "5",
+    "content": "[P5] Verify: case-review-check 43/43, task-share 35/35, ICAC 13/13, tsc + build clean",
+    "status": "completed"
+  },
+  {
+    "id": "6",
+    "content": "[P6] Manual E2E in the running apps (user) — push, approve, return, offline decision",
     "status": "pending"
   }
 ]
