@@ -26,6 +26,7 @@ import type {
   CaseBreakdownSlice,
   InvestigatorWorkload,
   OpsPlan,
+  CaseReview,
   RiskLevel,
   TrendPoint,
 } from "../types";
@@ -450,6 +451,54 @@ export function deriveOpsPlanFromDelivery(delivery: any): OpsPlan {
     plan.pdfBase64 = delivery.body.pdfBase64;
   }
   return plan;
+}
+
+/**
+ * Map a pushed caseReview delivery into the Case Review screen's shape.
+ *
+ * The investigator packages Case Overview + Reports + Case Notes into one
+ * PDF and sends a manifest ({ title, caseNumber, sections, note }) plus the
+ * document body. The supervisor's decision lives on the delivery itself:
+ * status "approved" → Approved, "returned" → Returned, everything else →
+ * Pending. Same defensive style as deriveOpsPlanFromDelivery — this arrived
+ * off a socket, so every field may be missing.
+ */
+export function deriveCaseReviewFromDelivery(delivery: any): CaseReview {
+  const m = delivery?.manifest || {};
+  const status: CaseReview["status"] =
+    delivery?.status === "approved"
+      ? "Approved"
+      : delivery?.status === "returned"
+      ? "Returned"
+      : "Pending";
+
+  const review: CaseReview = {
+    id: String(delivery?.id || m.caseNumber || "CR"),
+    caseNumber: String(m.caseNumber || "—"),
+    title: String(m.title || `Case Review — ${m.caseNumber || "unnumbered case"}`),
+    detective: String(delivery?.from || "Investigator"),
+    badge: String(delivery?.fromBadge || ""),
+    // A malformed sections list degrades to "none listed" rather than crashing.
+    sections: Array.isArray(m.sections)
+      ? m.sections.map((s: unknown) => String(s || "").trim()).filter(Boolean)
+      : [],
+    note: String(m.note || ""),
+    submittedDate: String(delivery?.sentAt || new Date().toISOString()),
+    status,
+  };
+
+  const dec = delivery?.decision;
+  if (dec) {
+    review.decidedBy = dec.by;
+    review.decidedAt = dec.at;
+    review.comments = dec.comments;
+  }
+  // Carry the packaged PDF through so the review modal can open it.
+  if (delivery?.body?.pdfBase64) {
+    review.fileName = delivery.body.fileName || "case-review.pdf";
+    review.pdfBase64 = delivery.body.pdfBase64;
+  }
+  return review;
 }
 
 /**

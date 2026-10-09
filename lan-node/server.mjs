@@ -53,6 +53,13 @@ const NODE_KEY_FILE = process.env.LAN_NODE_KEY_FILE || path.join(__dirname, "nod
 const TRUST_FILE = process.env.LAN_TRUST_FILE || path.join(__dirname, "trust-store.json");
 const DELIVERIES_FILE = process.env.LAN_DELIVERIES_FILE || path.join(__dirname, "deliveries.json");
 
+// Ceiling for a single pushed body (pre-encryption JSON length). Well under
+// the 64MB ws frame cap because the body is base64'd and GCM-wrapped on the
+// way in, and because every stored body is held inline in deliveries.json,
+// which is rewritten in full on every push and shipped to the supervisor
+// renderer on every get:deliveries.
+const MAX_BODY_BYTES = 24 * 1024 * 1024;
+
 const data = buildDataset();
 const audit = [];
 
@@ -93,6 +100,14 @@ function saveTrust() {
 // deliveries  : deliveryId -> delivery    (canonical record for decisions)
 const connections = new Map();
 const pendingQueue = new Map();
+// decisionQueue: deviceId -> [decisionEvent]
+// The reverse of pendingQueue. A supervisor's approve/return is delivered to
+// the ORIGINATING INVESTIGATOR, who is very often offline by then — an
+// investigator pushes a case for review and closes the laptop. Without this
+// the decision was simply dropped, which is the one outcome a review loop
+// cannot have: the officer would be waiting on corrections that were already
+// sent. Flushed when that device next registers.
+const decisionQueue = new Map();
 // Deliveries persist to disk so a node restart (reinstall, relaunch, or
 // switching dev<->packaged) does NOT wipe the supervisor dashboard. Only the
 // live ws connections are ephemeral; the pushed records survive.
@@ -175,7 +190,12 @@ const ROLE_PERMS = {
   // or act on supervisor-side case content. For the ICAC loop they also
   // RECEIVE assignments and acknowledge them (the reverse direction).
   investigator: {
-    reads: new Set(["get:unit", "get:roster", "get:icac:assignments", "get:case:assignments"]),
+    reads: new Set([
+      "get:unit", "get:roster", "get:icac:assignments", "get:case:assignments",
+      // Reconcile decisions on the investigator's OWN pushes (approve /
+      // return). Body-stripped server-side — see get:my:deliveries.
+      "get:my:deliveries",
+    ]),
     actions: new Set(["action:push", "action:icac:ack", "action:case:ack"]),
     denied: new Set([
       "action:ops:sign", "action:ops:return", "action:case:assign",
@@ -319,13 +339,54 @@ function handleRpc(conn, kind, payload) {
       return mine.sort((a, b) => b.sentAt.localeCompare(a.sentAt));
     }
 
+    case "get:my:deliveries": {
+      // Investigator pulls the status of its OWN pushes, so a decision made
+      // while it was offline is still reflected after a restart (belt and
+      // braces alongside decisionQueue, which only survives while the node
+      // process lives).
+      //
+      // The BODY IS DELIBERATELY STRIPPED. The investigator already has the
+      // source material — shipping their own multi-hundred-KB PDF back to
+      // them would bloat every reconcile for zero benefit.
+      return [...deliveries.values()]
+        .filter((d) => d.fromDeviceId === conn.deviceId)
+        .map((d) => ({
+          id: d.id,
+          dtype: d.dtype,
+          to: d.to,
+          manifest: d.manifest || {},
+          sentAt: d.sentAt,
+          status: d.status,
+          decision: d.decision || null,
+        }))
+        .sort((a, b) => b.sentAt.localeCompare(a.sentAt));
+    }
+
     case "action:push": {
       // Investigator -> supervisor delivery. Body may be a stats snapshot,
-      // a case-status digest (metadata only), or an OPS plan + PDF.
+      // a case-status digest (metadata only), an OPS plan + PDF, or a case
+      // review package + PDF.
+      //
+      // Guard the payload size BEFORE storing. The ws frame cap is 64MB, but
+      // a body also gets base64'd and GCM-wrapped on the way in and is held
+      // inline in deliveries.json, which is rewritten whole on every push.
+      // Failing loudly here beats a silent socket close at the frame cap.
+      let bodyBytes = 0;
+      try { bodyBytes = JSON.stringify(payload.body ?? null).length; } catch { bodyBytes = 0; }
+      if (bodyBytes > MAX_BODY_BYTES) {
+        logAudit({
+          actor: conn.actor, role: conn.role,
+          action: `PUSH:${payload.dtype}`, target: payload.to, result: "TOO_LARGE",
+        });
+        throw new Error(
+          `PAYLOAD_TOO_LARGE: ${Math.round(bodyBytes / 1048576)}MB exceeds the ` +
+          `${Math.round(MAX_BODY_BYTES / 1048576)}MB limit for a single push`
+        );
+      }
       const id = `DLV-${++deliverySeq}`;
       const delivery = {
         id,
-        dtype: payload.dtype, // "stats" | "caseStatus" | "opsPlan"
+        dtype: payload.dtype, // "stats" | "caseStatus" | "opsPlan" | "caseReview"
         from: conn.name,
         fromBadge: conn.badge,
         fromDeviceId: conn.deviceId,
@@ -373,13 +434,25 @@ function handleRpc(conn, kind, payload) {
         target: payload.deliveryId, result: "OK",
       });
       if (d) {
-        sendToDevice(d.fromDeviceId, "delivery:decision", {
+        const event = {
           deliveryId: d.id,
+          dtype: d.dtype,
           decision: payload.decision,
           comments: payload.comments || "",
           by: conn.actor,
           title: d.manifest?.title || d.dtype,
-        });
+          // The investigator side files this against a specific case in its
+          // Overview log, so the case number has to ride along — the title
+          // is free text and cannot be matched on reliably.
+          caseNumber: d.manifest?.caseNumber || "",
+          at: d.decision?.at || new Date().toISOString(),
+        };
+        const online = sendToDevice(d.fromDeviceId, "delivery:decision", event);
+        if (!online) {
+          const q = decisionQueue.get(d.fromDeviceId) || [];
+          q.push(event);
+          decisionQueue.set(d.fromDeviceId, q);
+        }
       }
       return { ok: true };
     }
@@ -574,6 +647,15 @@ function flushPending(deviceId) {
   for (const delivery of q) sendToDevice(deviceId, "delivery:new", delivery);
 }
 
+// When an INVESTIGATOR (re)connects, flush any approve/return decisions that
+// were made while it was offline. Mirror image of flushPending.
+function flushDecisionPending(deviceId) {
+  const q = decisionQueue.get(deviceId);
+  if (!q || !q.length) return;
+  decisionQueue.delete(deviceId);
+  for (const event of q) sendToDevice(deviceId, "delivery:decision", event);
+}
+
 // Online investigators, as seen by a supervisor's "Assign CyberTip" picker.
 function investigatorList() {
   const out = [];
@@ -749,6 +831,7 @@ wss.on("connection", (ws, req) => {
       if (ws._role === "supervisor") flushPending(ws._deviceId);
       if (ws._role === "investigator") flushIcacPending(ws._deviceId);
       if (ws._role === "investigator") flushCasePending(ws._deviceId);
+      if (ws._role === "investigator") flushDecisionPending(ws._deviceId);
       return;
     }
 

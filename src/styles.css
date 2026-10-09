@@ -572,6 +572,27 @@ button {
   text-overflow: ellipsis;
 }
 
+/* ── Case review packages ─────────────────────────────────────────────
+   Neutral panel tint on purpose: the section names (Overview / Reports /
+   Notes) describe package CONTENT, so they must never compete with status
+   or type colours. */
+.cr-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.section-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 20px;
+  white-space: nowrap;
+  color: var(--text-dim);
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+}
+
 /* ── Case activity (redacted timeline) ── */
 .activity-badge {
   font-size: 12px;
@@ -1381,6 +1402,10 @@ textarea.input {
 .type-chip.t-stats { background: rgba(0, 120, 212, 0.16); color: #4ea8f0; border: 1px solid rgba(0, 120, 212, 0.4); }
 .type-chip.t-cases { background: rgba(0, 183, 195, 0.14); color: var(--cyan); border: 1px solid rgba(0, 183, 195, 0.4); }
 .type-chip.t-ops { background: rgba(255, 193, 7, 0.14); color: var(--amber); border: 1px solid rgba(255, 193, 7, 0.4); }
+/* Case-review packages: violet — distinct from stats-blue / cases-cyan /
+   ops-amber, and deliberately not red/amber-adjacent (red/amber are reserved
+   for priority/overdue, which a delivery type must never impersonate). */
+.type-chip.t-review { background: rgba(139, 92, 246, 0.16); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.4); }
 
 .status-chip {
   font-size: 11px;

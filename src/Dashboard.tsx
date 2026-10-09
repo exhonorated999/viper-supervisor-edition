@@ -22,11 +22,13 @@ import type {
   CaseStatus,
   InvestigatorWorkload,
   OpsPlan,
+  CaseReview,
   Alert,
   MetricKey,
   UpcomingTask,
 } from "./types";
 import OpsPlanModal from "./OpsPlanModal";
+import CaseReviewModal from "./CaseReviewModal";
 import UnitTaskBoard from "./UnitTaskBoard";
 import StatCards from "./StatCards";
 import QuickStats from "./QuickStats";
@@ -95,6 +97,7 @@ export default function Dashboard() {
   const [workload, setWorkload] = useState<InvestigatorWorkload[]>([]);
   const [pending, setPending] = useState<OpsPlan[]>([]);
   const [signed, setSigned] = useState<OpsPlan[]>([]);
+  const [pendingReviews, setPendingReviews] = useState<CaseReview[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [supervisor, setSupervisor] = useState<SupervisorIdentity | null>(null);
   const [periods, setPeriods] = useState<PeriodMetrics>(() => emptyPeriodMetrics());
@@ -103,6 +106,7 @@ export default function Dashboard() {
 
   const [selected, setSelected] = useState<MetricKey | null>(null);
   const [modalPlan, setModalPlan] = useState<OpsPlan | null>(null);
+  const [modalReview, setModalReview] = useState<CaseReview | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [lastSync, setLastSync] = useState<number | null>(null);
   const [trendRange, setTrendRange] = useState<TrendRange>("month");
@@ -115,6 +119,7 @@ export default function Dashboard() {
     dataService.getWorkload().then(setWorkload);
     dataService.getPendingOpsPlans().then(setPending);
     dataService.getSignedOpsPlans().then(setSigned);
+    dataService.getPendingCaseReviews().then(setPendingReviews);
     dataService.getAlerts().then(setAlerts);
     dataService.getSupervisor().then(setSupervisor);
     dataService.getMetricPeriods().then(setPeriods);
@@ -163,6 +168,9 @@ export default function Dashboard() {
           dataService.getPendingOpsPlans().then(setPending);
           dataService.getSignedOpsPlans().then(setSigned);
           setFlash(`OPS plan received for approval · ${d.from || "investigator"}`);
+        } else if (d?.dtype === "caseReview") {
+          dataService.getPendingCaseReviews().then(setPendingReviews);
+          setFlash(`Case review package received · ${d.from || "investigator"}`);
         }
       }
     });
@@ -206,6 +214,17 @@ export default function Dashboard() {
     } else if (plan.status === "Returned") {
       setPending((p) => p.filter((x) => x.id !== plan.id));
     }
+  };
+
+  // A decided case review (approved OR returned) always leaves the pending list.
+  const handleReviewResolved = (review: CaseReview) => {
+    setPendingReviews((p) => p.filter((x) => x.id !== review.id));
+  };
+
+  // App owns the nav state; a window event avoids threading a setter through
+  // every panel on the page just so two buttons can work.
+  const navigate = (key: string) => {
+    window.dispatchEvent(new CustomEvent("viper:navigate", { detail: key }));
   };
 
   const runReport = async (kind: ReportKind) => {
@@ -437,24 +456,30 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* OPS plans pending */}
+        {/* Pending approvals — OPS plans AND case-review packages in one
+            queue, each row tagged with its kind so the two never blur. */}
         <div className="panel col-4">
           <div className="panel-head">
             <div className="panel-title">
-              OPS Plans Pending Approval
-              {pending.length > 0 && <span className="count-pill">{pending.length}</span>}
+              Pending Approvals
+              {pending.length + pendingReviews.length > 0 && (
+                <span className="count-pill">{pending.length + pendingReviews.length}</span>
+              )}
             </div>
             <button className="panel-link">View All</button>
           </div>
-          {pending.length === 0 && (
+          {pending.length + pendingReviews.length === 0 && (
             <div style={{ color: "var(--text-dim)", padding: "20px 0", textAlign: "center" }}>
-              No plans awaiting approval.
+              Nothing awaiting approval.
             </div>
           )}
           {pending.map((p) => (
             <div className="ops-item" key={p.id}>
               <div style={{ minWidth: 0 }}>
-                <div className="ops-id">{p.id}</div>
+                <div className="ops-meta">
+                  <span className="type-chip t-ops">OPS PLAN</span>
+                  <span className="ops-id">{p.id}</span>
+                </div>
                 <div className="ops-title">{p.title}</div>
                 <div className="ops-meta">
                   <span>{p.detective}</span>
@@ -470,7 +495,34 @@ export default function Dashboard() {
               </button>
             </div>
           ))}
-          <button className="btn-block">View All OPS Plans</button>
+          {pendingReviews.map((r) => (
+            <div className="ops-item" key={r.id}>
+              <div style={{ minWidth: 0 }}>
+                <div className="ops-meta">
+                  <span className="type-chip t-review">CASE REVIEW</span>
+                  <span className="ops-id">{r.caseNumber}</span>
+                </div>
+                <div className="ops-title">{r.title}</div>
+                <div className="ops-meta">
+                  <span>{r.detective}</span>
+                  <span>·</span>
+                  <span>{new Date(r.submittedDate).toLocaleDateString()}</span>
+                </div>
+              </div>
+              <button className="btn btn-primary" onClick={() => setModalReview(r)}>
+                Review
+              </button>
+            </div>
+          ))}
+          {/* These were dead buttons. They now actually switch screens —
+              a button that does nothing when a panel is truncating the list
+              is worse than no button. */}
+          <button className="btn-block" onClick={() => navigate("OPS Plans")}>
+            View All OPS Plans
+          </button>
+          <button className="btn-block" style={{ marginTop: 0 }} onClick={() => navigate("Case Review")}>
+            View All Case Reviews
+          </button>
         </div>
       </div>
 
@@ -644,6 +696,16 @@ export default function Dashboard() {
           badge={`Badge ${supervisor.badge}`}
           onClose={() => setModalPlan(null)}
           onResolved={handleResolved}
+        />
+      )}
+
+      {modalReview && (
+        <CaseReviewModal
+          review={modalReview}
+          supervisorName={supervisor.name}
+          badge={`Badge ${supervisor.badge}`}
+          onClose={() => setModalReview(null)}
+          onResolved={handleReviewResolved}
         />
       )}
     </>

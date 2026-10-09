@@ -1,0 +1,27 @@
+[
+  {
+    "content": "[P1-node] server.mjs: caseNumber+dtype on decision, offline decisionQueue, get:my:deliveries, size guard",
+    "id": "1",
+    "status": "completed"
+  },
+  {
+    "content": "[P2-send] VIPER: generateCaseReportPDF returnPdf opt + openCaseReviewModal + sendCaseForReview + push dialog caseReview mode",
+    "id": "2",
+    "status": "in_progress"
+  },
+  {
+    "content": "[P3-recv] VIPER: delivery:decision receiver, review inbox, bell section, case Overview log panel",
+    "id": "3",
+    "status": "pending"
+  },
+  {
+    "content": "[P4-sup] Supervisor: types/derive/service caseReview + CaseReview page + modal + App nav + Inbox guard + Dashboard panel",
+    "id": "4",
+    "status": "in_progress"
+  },
+  {
+    "content": "[V] tsc/build, node --check, case-review-check.mts, aggregator-unaffected proof, regression suites",
+    "id": "5",
+    "status": "pending"
+  }
+]

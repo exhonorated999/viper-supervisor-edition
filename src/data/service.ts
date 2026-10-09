@@ -16,6 +16,7 @@ import type {
   CaseStatus,
   InvestigatorWorkload,
   OpsPlan,
+  CaseReview,
   Alert,
   UpcomingTask,
 } from "../types";
@@ -31,7 +32,7 @@ import { lanClient } from "../lan/client";
 import { loadIdentity, saveIdentity } from "./identity";
 import type { SupervisorIdentity } from "./identity";
 import { getDeviceKey, getDeviceIdSync } from "../lan/devicekey";
-import { deriveStatsFromDeliveries, deriveCasesFromDigests, deriveWorkloadFromDigests, deriveOpsPlanFromDelivery, aggregateMetricPeriods, aggregateUpcomingTasks } from "./derive";
+import { deriveStatsFromDeliveries, deriveCasesFromDigests, deriveWorkloadFromDigests, deriveOpsPlanFromDelivery, deriveCaseReviewFromDelivery, normalizeSenderName, aggregateMetricPeriods, aggregateUpcomingTasks } from "./derive";
 import { emptyPeriodMetrics, type PeriodMetrics } from "./periods";
 
 export type { PeriodMetrics, PeriodKey, SecondaryPeriod } from "./periods";
@@ -51,8 +52,8 @@ export interface TrustedDevice {
   online: boolean;
 }
 
-/** A dataset/OPS-plan pushed from an investigator device to this supervisor. */
-export type DeliveryType = "stats" | "caseStatus" | "opsPlan";
+/** A dataset/OPS-plan/case-review pushed from an investigator device to this supervisor. */
+export type DeliveryType = "stats" | "caseStatus" | "opsPlan" | "caseReview";
 
 export interface Delivery {
   id: string;
@@ -85,6 +86,8 @@ type Cache = {
   workload?: InvestigatorWorkload[];
   opsPending?: OpsPlan[];
   opsSigned?: OpsPlan[];
+  reviewPending?: CaseReview[];
+  reviewResolved?: CaseReview[];
   alerts?: Alert[];
   metricValues?: Record<string, number>;
   metricPeriods?: PeriodMetrics;
@@ -221,6 +224,70 @@ async function readOpsPlans(which: "pending" | "resolved"): Promise<OpsPlan[]> {
   }
 }
 
+/**
+ * Build the supervisor's case-review worklists from the inbox. Same shape of
+ * problem as readOpsPlans: every caseReview delivery is reshaped into a
+ * CaseReview; "pending" returns the ones still awaiting a decision (newest
+ * first), "resolved" returns the approved/returned ones. Falls back to the
+ * cached list / EMPTY — fabricated case packages are the kind of thing a
+ * supervisor could act on, so there is deliberately no mock data here (same
+ * reasoning as getUpcomingTasks).
+ */
+async function readCaseReviews(which: "pending" | "resolved"): Promise<CaseReview[]> {
+  const cacheKey = which === "pending" ? "reviewPending" : "reviewResolved";
+  await lanClient.waitForConnected(2500);
+  try {
+    const deliveries = await lanClient.request<Delivery[]>("get:deliveries");
+    const reviews = deliveries
+      .filter((d) => d.dtype === "caseReview")
+      .sort((a, b) => b.sentAt.localeCompare(a.sentAt)); // newest first
+
+    let list: CaseReview[];
+    if (which === "pending") {
+      // An investigator who re-sends a corrected package creates a new
+      // delivery each time — collapse those so only the LATEST still-pending
+      // submission per (case + sender) shows up for approval.
+      const pending = reviews.filter(
+        (d) => d.status !== "approved" && d.status !== "returned"
+      );
+      const seen = new Set<string>();
+      const deduped: Delivery[] = [];
+      for (const d of pending) {
+        // Sender half of the key is the DISPLAY NAME, not fromDeviceId — a
+        // device id is per-install, so a reinstall would otherwise surface
+        // the same pending package twice (the same lesson as
+        // latestDigestPerSender). Name collisions are rarer and visible.
+        const sender = normalizeSenderName(d.from) || d.fromDeviceId || d.id;
+        const key =
+          String(d.manifest?.caseNumber || d.manifest?.title || d.id)
+            .trim()
+            .toLowerCase() +
+          "::" +
+          sender;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(d);
+      }
+      list = deduped.map((d) => deriveCaseReviewFromDelivery(d));
+    } else {
+      list = reviews
+        .filter((d) => d.status === "approved" || d.status === "returned")
+        .map((d) => deriveCaseReviewFromDelivery(d));
+    }
+    // Keep the (potentially multi-MB) PDF only on the in-memory objects the
+    // modal opens — strip it from the localStorage cache to stay well under
+    // the storage quota.
+    (cache as Record<string, unknown>)[cacheKey] = list.map((r) => ({
+      ...r,
+      pdfBase64: undefined,
+    }));
+    persist();
+    return list;
+  } catch {
+    return ((cache as Record<string, unknown>)[cacheKey] as CaseReview[]) ?? [];
+  }
+}
+
 export const dataService = {
   /** Begin connecting to the LAN node (idempotent). */
   start() {
@@ -258,6 +325,12 @@ export const dataService = {
   },
   getSignedOpsPlans() {
     return readOpsPlans("resolved");
+  },
+  getPendingCaseReviews() {
+    return readCaseReviews("pending");
+  },
+  getResolvedCaseReviews() {
+    return readCaseReviews("resolved");
   },
   getAlerts() {
     return read("get:alerts", "alerts", mockAlerts);
@@ -442,6 +515,37 @@ export const dataService = {
       })
       .catch(() => {});
     return Promise.resolve(returned);
+  },
+
+  /**
+   * Approve or return a case-review package — optimistic locally,
+   * authoritative write over LAN. review.id IS the delivery id
+   * (deriveCaseReviewFromDelivery), so the decision routes back to the
+   * investigator through the same path the Inbox uses. decidedBy is left to
+   * the caller to display (it has the supervisor identity in hand), exactly
+   * like returnOpsPlan.
+   */
+  decideCaseReview(
+    review: CaseReview,
+    decision: "approved" | "returned",
+    comments: string
+  ): Promise<CaseReview> {
+    const updated: CaseReview = {
+      ...review,
+      status: decision === "approved" ? "Approved" : "Returned",
+      decidedAt: new Date().toISOString(),
+      comments,
+    };
+    lanClient
+      .action("action:delivery:decision", {
+        deliveryId: review.id,
+        decision,
+        comments,
+      })
+      .catch(() => {
+        /* queued offline; flushed on reconnect */
+      });
+    return Promise.resolve(updated);
   },
 
   /** Live roster of investigators currently connected to the LAN node. */

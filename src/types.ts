@@ -190,6 +190,31 @@ export interface OpsPlan {
   pdfBase64?: string;
 }
 
+/**
+ * A case review package pushed by an investigator: Case Overview + Reports +
+ * Case Notes rendered into one PDF, sent up for the supervisor to Approve or
+ * Return with corrections. `id` IS the delivery id, so the decision RPC
+ * (action:delivery:decision) can route straight back to the sender.
+ */
+export interface CaseReview {
+  id: string;
+  caseNumber: string;
+  title: string;
+  detective: string;
+  badge: string;
+  sections: string[]; // which parts of the case the package includes
+  note: string; // free-text note from the investigator, may be empty
+  submittedDate: string; // ISO datetime
+  status: "Pending" | "Approved" | "Returned";
+  // The packaged case-review PDF the investigator attached (base64), if any.
+  fileName?: string;
+  pdfBase64?: string;
+  // Populated once decided:
+  decidedBy?: string;
+  decidedAt?: string; // ISO datetime
+  comments?: string;
+}
+
 export type AlertSeverity = "critical" | "warning" | "info";
 
 export type AlertCategory =

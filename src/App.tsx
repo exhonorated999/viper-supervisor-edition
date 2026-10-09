@@ -5,6 +5,7 @@ import Settings from "./Settings";
 import Cases from "./Cases";
 import Investigators from "./Investigators";
 import OpsPlans from "./OpsPlans";
+import CaseReview from "./CaseReview";
 import Reports from "./Reports";
 import Icac from "./icac/Icac";
 import { isIcacEnabled, onIcacConfigChange } from "./icac/config";
@@ -33,11 +34,21 @@ const IconInbox = () => (
   </svg>
 );
 
+// Clipboard-with-check: an investigator's package handed up for a decision.
+const IconCaseReview = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="8" y="2" width="8" height="4" rx="1" />
+    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+    <path d="M9 13l2 2 4-4" />
+  </svg>
+);
+
 type NavKey =
   | "Dashboard"
   | "Cases"
   | "Assignments"
   | "OPS Plans"
+  | "Case Review"
   | "Inbox"
   | "Investigators"
   | "Reports"
@@ -50,6 +61,7 @@ const NAV: { key: NavKey; icon: JSX.Element; optional?: boolean }[] = [
   { key: "Investigators", icon: <IconInvestigators /> },
   { key: "Assignments", icon: <IconAssignments /> },
   { key: "OPS Plans", icon: <IconOps /> },
+  { key: "Case Review", icon: <IconCaseReview /> },
   { key: "Inbox", icon: <IconInbox /> },
   { key: "Reports", icon: <IconReports /> },
   { key: "ICAC", icon: <IconIcac />, optional: true },
@@ -101,6 +113,8 @@ export default function App() {
             ? "OPS plan for approval"
             : d.dtype === "stats"
             ? "stats snapshot"
+            : d.dtype === "caseReview"
+            ? "case package for review"
             : "case-status digest";
         setNotice(`Incoming ${what} from ${d.from || "an investigator"}`);
         setTimeout(() => setNotice(null), 6000);
@@ -116,6 +130,18 @@ export default function App() {
   useEffect(() => {
     if (active === "Inbox") setUnread(0);
   }, [active]);
+
+  // Cross-screen navigation without threading a callback through every panel.
+  // The Dashboard's "View All …" buttons use this; they were dead links
+  // before, which reads as a broken build rather than an unfinished one.
+  useEffect(() => {
+    const onNav = (e: Event) => {
+      const key = (e as CustomEvent).detail as NavKey;
+      if (NAV.some((n) => n.key === key)) setActive(key);
+    };
+    window.addEventListener("viper:navigate", onNav);
+    return () => window.removeEventListener("viper:navigate", onNav);
+  }, []);
 
   return (
     <div className="app">
@@ -170,6 +196,8 @@ export default function App() {
           <Investigators />
         ) : active === "OPS Plans" ? (
           <OpsPlans />
+        ) : active === "Case Review" ? (
+          <CaseReview />
         ) : active === "Reports" ? (
           <Reports />
         ) : active === "ICAC" ? (

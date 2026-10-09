@@ -6,6 +6,7 @@ const TYPE_META: Record<DeliveryType, { label: string; cls: string }> = {
   stats: { label: "Stats Snapshot", cls: "t-stats" },
   caseStatus: { label: "Case-Status Digest", cls: "t-cases" },
   opsPlan: { label: "OPS Plan — Approval", cls: "t-ops" },
+  caseReview: { label: "Case Review — Approval", cls: "t-review" },
 };
 
 const STATUS_META: Record<Delivery["status"], { label: string; cls: string }> = {
@@ -81,8 +82,10 @@ export default function Inbox() {
         ) : (
           <ul className="inbox-list">
             {items.map((d) => {
-              const tm = TYPE_META[d.dtype];
-              const sm = STATUS_META[d.status];
+              // The wire can be ahead of this build — an unknown dtype/status
+              // must degrade to a plain label, not white-screen the inbox.
+              const tm = TYPE_META[d.dtype] ?? { label: d.dtype || "Delivery", cls: "" };
+              const sm = STATUS_META[d.status] ?? { label: d.status || "Reviewed", cls: "s-read" };
               return (
                 <li
                   key={d.id}
@@ -149,6 +152,8 @@ function DeliveryModal({
   const [busy, setBusy] = useState(false);
   const m = delivery.manifest || {};
   const body = delivery.body || {};
+  // Same wire-ahead-of-build guard as the inbox list above.
+  const tm = TYPE_META[delivery.dtype] ?? { label: delivery.dtype || "Delivery", cls: "" };
 
   const decide = async (decision: "approved" | "returned") => {
     if (decision === "returned" && !comments.trim()) {
@@ -166,9 +171,9 @@ function DeliveryModal({
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <div className="ops-id">{TYPE_META[delivery.dtype].label} · {delivery.id}</div>
+            <div className="ops-id">{tm.label} · {delivery.id}</div>
             <h2 className="panel-title" style={{ marginTop: 4 }}>
-              {m.title || TYPE_META[delivery.dtype].label}
+              {m.title || tm.label}
             </h2>
           </div>
           <button className="modal-close" onClick={onClose} aria-label="Close">
