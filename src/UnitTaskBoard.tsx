@@ -106,10 +106,40 @@ export default function UnitTaskBoard({ tasks }: { tasks: UpcomingTask[] }) {
   const overdueCount = open.filter((t) => isOverdue(t, now)).length;
   const undated = shown.filter((t) => !t.due);
 
-  // Nothing shared at all → render nothing. An empty board would read as
-  // "nobody in the unit has anything scheduled", which is a far stronger and
-  // more dangerous claim than "nobody has turned sharing on".
-  if (!tasks.length) return null;
+  // Nothing shared at all. Render the panel anyway, with an explicit
+  // explanation.
+  //
+  // This used to `return null`. The reasoning was that an empty board asserts
+  // "nobody in the unit has anything scheduled", which is a stronger and more
+  // dangerous claim than "nobody has turned sharing on". That logic still
+  // holds for the GRID — so the grid is not what we draw. But rendering
+  // nothing at all failed worse in the field: supervisors who installed the
+  // update saw no change anywhere on the dashboard and reported the feature as
+  // missing from the build. A panel that names itself and says why it is empty
+  // is both honest about the data and discoverable.
+  if (!tasks.length) {
+    return (
+      <div className="grid row rise" style={{ animationDelay: "200ms" }}>
+        <div className="panel col-12">
+          <div className="panel-head">
+            <div className="panel-title">
+              Unit Task Board
+              <span className="tb-sub">shared by investigator opt-in</span>
+            </div>
+          </div>
+          <div className="empty-state">
+            No investigator has shared a task list yet.
+            <div style={{ marginTop: 6, fontSize: 12, color: "var(--text-dim)" }}>
+              Tasks appear here once an investigator enables Task Sharing in
+              Project V.I.P.E.R. (Supervisor Link → Share tasks) and pushes an
+              update. This panel shows only what has been shared — it is not a
+              statement that the unit has nothing scheduled.
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="grid row rise" style={{ animationDelay: "200ms" }}>

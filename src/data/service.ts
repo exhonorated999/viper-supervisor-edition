@@ -31,7 +31,7 @@ import { lanClient } from "../lan/client";
 import { loadIdentity, saveIdentity } from "./identity";
 import type { SupervisorIdentity } from "./identity";
 import { getDeviceKey, getDeviceIdSync } from "../lan/devicekey";
-import { deriveStatsFromDelivery, deriveCasesFromDigest, deriveWorkloadFromDigest, deriveOpsPlanFromDelivery, aggregateMetricPeriods, aggregateUpcomingTasks } from "./derive";
+import { deriveStatsFromDeliveries, deriveCasesFromDigests, deriveWorkloadFromDigests, deriveOpsPlanFromDelivery, aggregateMetricPeriods, aggregateUpcomingTasks } from "./derive";
 import { emptyPeriodMetrics, type PeriodMetrics } from "./periods";
 
 export type { PeriodMetrics, PeriodKey, SecondaryPeriod } from "./periods";
@@ -130,27 +130,29 @@ async function read<K extends keyof Cache, T>(
 }
 
 /**
- * Like read(), but first checks this supervisor's inbox for the most recent
- * snapshot an investigator pushed of the given delivery type. If one exists it
- * is reshaped (via `derive`) into the Dashboard's data shape, cached, and
- * returned — so a pushed stats/case snapshot actually populates the Dashboard
- * (not just the Inbox). Falls back to the plain RPC / cache / mock otherwise.
+ * Like read(), but builds the value from this supervisor's whole inbox.
+ *
+ * NOTE — this deliberately hands the derive function EVERY delivery rather
+ * than one. The previous version picked the single most-recent delivery of a
+ * given type, which meant the last investigator to press Push replaced the
+ * entire unit's figures: with three detectives sharing, Reports showed one
+ * detective's numbers and silently dropped the other two. The per-sender
+ * reduction now lives in `derive` (see latestPerSender), which is the only
+ * place that knows how to tell two investigators apart.
+ *
+ * Falls back to the plain RPC / cache / mock when the inbox can't be read.
  */
-async function readWithDelivery<K extends keyof Cache, T>(
-  dtype: DeliveryType,
+async function readAcrossUnit<K extends keyof Cache, T>(
   rpcKind: string,
   cacheKey: K,
   fallback: T,
-  derive: (d: Delivery) => T
+  derive: (deliveries: Delivery[]) => T
 ): Promise<T> {
   await lanClient.waitForConnected(2500);
   try {
     const deliveries = await lanClient.request<Delivery[]>("get:deliveries");
-    const latest = deliveries
-      .filter((d) => d.dtype === dtype && d.body)
-      .sort((a, b) => b.sentAt.localeCompare(a.sentAt))[0];
-    if (latest) {
-      const v = derive(latest);
+    if (Array.isArray(deliveries) && deliveries.length) {
+      const v = derive(deliveries);
       (cache as Record<string, unknown>)[cacheKey as string] = v;
       persist();
       return v;
@@ -237,22 +239,18 @@ export const dataService = {
   lan: lanClient,
 
   getStats() {
-    return readWithDelivery("stats", "get:stats", "stats", mockStats, (d) =>
-      deriveStatsFromDelivery(d.body)
+    return readAcrossUnit("get:stats", "stats", mockStats, (ds) =>
+      deriveStatsFromDeliveries(ds)
     );
   },
   getCases() {
-    return readWithDelivery("caseStatus", "get:cases", "cases", mockCases, (d) =>
-      deriveCasesFromDigest(d.body)
+    return readAcrossUnit("get:cases", "cases", mockCases, (ds) =>
+      deriveCasesFromDigests(ds)
     );
   },
   getWorkload() {
-    return readWithDelivery(
-      "caseStatus",
-      "get:workload",
-      "workload",
-      mockWorkload,
-      (d) => deriveWorkloadFromDigest(d.body)
+    return readAcrossUnit("get:workload", "workload", mockWorkload, (ds) =>
+      deriveWorkloadFromDigests(ds)
     );
   },
   getPendingOpsPlans() {

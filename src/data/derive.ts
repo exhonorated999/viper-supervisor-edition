@@ -57,6 +57,118 @@ function initials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+// ---------------------------------------------------------------------------
+// Who sent this? — the single sender-identity rule for the whole file.
+//
+// Every "combine the unit's pushes" reducer below has to answer one question:
+// are these two deliveries from the same person? Getting it wrong is not a
+// cosmetic bug in either direction — splitting one person in two DOUBLES their
+// numbers, merging two people HIDES one of them.
+//
+// We key on the DISPLAY NAME, not `fromDeviceId`, because a deviceId is
+// per-install. Observed in a real inbox: one detective appeared under two
+// device ids (reinstall / second machine) while an older push used a bare name
+// and the newer ones a ranked one. Keyed by device he would have been counted
+// three times; keyed by raw name, twice.
+//
+// So the name is normalised: case folded, rank/title prefix removed, and a
+// trailing badge parenthetical dropped. Two genuinely different people would
+// have to share a full name to collide, which is rare and immediately visible
+// on screen — whereas silently doubled case counts look like real work.
+// ---------------------------------------------------------------------------
+
+const TITLE = /^(det|detective|sgt|sergeant|cpl|corporal|ofc|officer|lt|lieutenant|capt|captain|inv|investigator|dep|deputy|tpr|trooper|agent|chief|sheriff)\.?\s+/i;
+
+/** Normalise an investigator display name into a stable identity key. */
+export function normalizeSenderName(raw: unknown): string {
+  let s = String(raw ?? "").trim().replace(/\s+/g, " ");
+  s = s.replace(/\s*\([^)]*\)\s*$/, ""); // drop a trailing "(655)" badge
+  while (TITLE.test(s)) s = s.replace(TITLE, "");
+  return s.trim().toLowerCase();
+}
+
+/** Identity key for a delivery: normalised name, falling back to the device. */
+function senderKey(d: any): string {
+  return normalizeSenderName(d?.from) || String(d?.fromDeviceId || d?.id || "");
+}
+
+/**
+ * Build a display-name canon for a set of digest rows.
+ *
+ * Investigator devices do not agree on how a person's name is spelled: the
+ * same detective arrives as "Justin Moyer" from an older install and
+ * "Det. Justin Moyer" from a newer one. Left alone that splits one human into
+ * two workload rows, two calendar colours and two entries in the investigator
+ * filter — which reads as two people carrying half a caseload each.
+ *
+ * Every spelling that normalises to the same identity is mapped onto a single
+ * display form: the variant pushed most often, preferring the LONGER spelling
+ * on a tie so the merged name keeps its rank rather than being flattened to a
+ * bare first/last name.
+ */
+function canonicalNames(rows: any[]): Map<string, string> {
+  const tally = new Map<string, Map<string, number>>();
+  for (const r of rows) {
+    const raw = String(r?.assignee || "").trim();
+    if (!raw) continue;
+    const key = normalizeSenderName(raw);
+    if (!key) continue;
+    if (!tally.has(key)) tally.set(key, new Map());
+    const m = tally.get(key)!;
+    m.set(raw, (m.get(raw) || 0) + 1);
+  }
+
+  const canon = new Map<string, string>();
+  for (const [key, variants] of tally) {
+    let best = "";
+    let bestScore = -1;
+    for (const [name, n] of variants) {
+      // Prefer a spelling that carries a rank ("Det. Moyer" over "Moyer") so a
+      // merged roster reads uniformly, then the most frequently pushed form,
+      // then the longer string. Without the rank preference the unit list ends
+      // up half ranked and half bare purely by how often each device pushed.
+      const score = (TITLE.test(name) ? 10_000 : 0) + n * 10 + Math.min(name.length, 9);
+      if (score > bestScore) {
+        best = name;
+        bestScore = score;
+      }
+    }
+    canon.set(key, best);
+  }
+  return canon;
+}
+
+/** Resolve one raw assignee string to its canonical display name. */
+function canonName(
+  canon: Map<string, string>,
+  raw: unknown,
+  fallback: string
+): string {
+  const s = String(raw || "").trim();
+  if (!s) return fallback;
+  return canon.get(normalizeSenderName(s)) || s;
+}
+
+/**
+ * Reduce the inbox to the most-recent delivery of `dtype` PER SENDER.
+ *
+ * This is the function that makes the dashboard unit-wide. Reading only the
+ * single newest delivery of a type (as the service layer used to) means the
+ * last investigator to press Push silently replaces the whole unit's figures.
+ */
+function latestPerSender(deliveries: any[], dtype: string): any[] {
+  const list = (Array.isArray(deliveries) ? deliveries : [])
+    .filter((d) => d && d.dtype === dtype && d.body)
+    .sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
+
+  const latest = new Map<string, any>();
+  for (const d of list) {
+    const key = senderKey(d);
+    if (!latest.has(key)) latest.set(key, d);
+  }
+  return [...latest.values()];
+}
+
 /** Pull a numeric value out of a headline row whose value may be "12" or "$1,200" or "48%". */
 function num(v: unknown): number {
   if (typeof v === "number") return v;
@@ -79,6 +191,47 @@ function headlineVal(
  * include. The donut breakdown is derived from byStatus.
  */
 export function deriveStatsFromDelivery(body: any): Stats {
+  return buildStats(statsRawFromBody(body));
+}
+
+/**
+ * Unit-wide Stats: the newest snapshot from EVERY investigator, summed.
+ *
+ * This is what Reports and the Dashboard cards read. The single-delivery
+ * version above is kept for callers that genuinely mean "this one push".
+ */
+export function deriveStatsFromDeliveries(deliveries: any[]): Stats {
+  const acc = emptyStatsRaw();
+  for (const d of latestPerSender(deliveries, "stats")) {
+    const r = statsRawFromBody(d.body);
+    acc.total += r.total;
+    acc.open += r.open;
+    acc.closed += r.closed;
+    (Object.keys(acc.buckets) as CaseState[]).forEach((k) => {
+      acc.buckets[k] += r.buckets[k];
+    });
+  }
+  return buildStats(acc);
+}
+
+type StatsRaw = {
+  total: number;
+  open: number;
+  closed: number;
+  buckets: Record<CaseState, number>;
+};
+
+function emptyStatsRaw(): StatsRaw {
+  return {
+    total: 0,
+    open: 0,
+    closed: 0,
+    buckets: { Open: 0, Ongoing: 0, Closed: 0, Transferred: 0 },
+  };
+}
+
+/** Pull the raw countable numbers out of one pushed stats body. */
+function statsRawFromBody(body: any): StatsRaw {
   const headline: Array<{ label: string; value: unknown }> = Array.isArray(
     body?.headline
   )
@@ -90,10 +243,18 @@ export function deriveStatsFromDelivery(body: any): Stats {
     ? body.byStatus
     : [];
 
-  const total = num(headlineVal(headline, /total/i)?.value);
-  const open = num(headlineVal(headline, /^open|\bopen\b/i)?.value);
-  const closed = num(headlineVal(headline, /clos/i)?.value);
+  const raw = emptyStatsRaw();
+  raw.total = num(headlineVal(headline, /total/i)?.value);
+  raw.open = num(headlineVal(headline, /^open|\bopen\b/i)?.value);
+  raw.closed = num(headlineVal(headline, /clos/i)?.value);
+  byStatus.forEach((r) => {
+    raw.buckets[toCaseState(r.label)] += num(r.count);
+  });
+  return raw;
+}
 
+/** Shape summed counts into the Dashboard's Stats object. */
+function buildStats(raw: StatsRaw): Stats {
   const metrics: Metric[] = [];
   const card = (
     key: MetricKey,
@@ -108,22 +269,13 @@ export function deriveStatsFromDelivery(body: any): Stats {
     comparison: "live snapshot",
     scope: "MTD",
   });
-  metrics.push(card("casesOpened", "Cases Open", open));
-  metrics.push(card("casesClosed", "Cases Closed", closed));
+  metrics.push(card("casesOpened", "Cases Open", raw.open));
+  metrics.push(card("casesClosed", "Cases Closed", raw.closed));
 
-  // Roll byStatus into the four dashboard buckets so the donut colours match.
-  const buckets: Record<CaseState, number> = {
-    Open: 0,
-    Ongoing: 0,
-    Closed: 0,
-    Transferred: 0,
-  };
-  byStatus.forEach((r) => {
-    buckets[toCaseState(r.label)] += num(r.count);
-  });
+  const buckets = raw.buckets;
   const bucketTotal =
     buckets.Open + buckets.Ongoing + buckets.Closed + buckets.Transferred;
-  const totalCases = total || bucketTotal;
+  const totalCases = raw.total || bucketTotal;
 
   const breakdown: CaseBreakdownSlice[] = (
     Object.keys(buckets) as CaseState[]
@@ -172,6 +324,7 @@ function normalizeTasks(raw: any): SharedTask[] | undefined {
 
 /** Map a pushed case-status digest body into CaseStatus rows. */
 export function deriveCasesFromDigest(body: any): CaseStatus[] {  const rows: any[] = Array.isArray(body?.rows) ? body.rows : [];
+  const canon = canonicalNames(rows);
   return rows.map((r) => {
     const activity = r.activity && typeof r.activity === "object" ? r.activity : undefined;
     const latest = activity?.events?.[0];
@@ -197,7 +350,7 @@ export function deriveCasesFromDigest(body: any): CaseStatus[] {  const rows: an
     const tasks = normalizeTasks(r.tasks);
     return {
       caseNumber: String(r.caseNumber || "—"),
-      detective: String(r.assignee || "—"),
+      detective: canonName(canon, r.assignee, "—"),
       state: toCaseState(r.state),
       caseType: String(r.risk || "—"),
       description: String(r.label || ""),
@@ -211,6 +364,44 @@ export function deriveCasesFromDigest(body: any): CaseStatus[] {  const rows: an
       ...(tasks ? { tasks } : {}),
     };
   });
+}
+
+/**
+ * Merge the newest case digest from EVERY investigator into one row list.
+ *
+ * Rows are de-duplicated by case number because two investigators can legit-
+ * imately carry the same case (co-case, assist, or a reassignment that both
+ * devices still remember). `latestPerSender` hands back senders in globally
+ * newest-first order, so the first copy we see is the freshest one and later
+ * duplicates are dropped.
+ */
+function mergedDigestRows(deliveries: any[]): any[] {
+  const byCase = new Map<string, any>();
+  const loose: any[] = [];
+  for (const d of latestPerSender(deliveries, "caseStatus")) {
+    const rows: any[] = Array.isArray(d.body?.rows) ? d.body.rows : [];
+    for (const r of rows) {
+      const cn = String(r?.caseNumber || "").trim().toLowerCase();
+      if (!cn) {
+        loose.push(r);
+        continue;
+      }
+      if (!byCase.has(cn)) byCase.set(cn, r);
+    }
+  }
+  return [...byCase.values(), ...loose];
+}
+
+/** Unit-wide case list: every investigator's newest digest, de-duplicated. */
+export function deriveCasesFromDigests(deliveries: any[]): CaseStatus[] {
+  return deriveCasesFromDigest({ rows: mergedDigestRows(deliveries) });
+}
+
+/** Unit-wide workload table: every investigator's newest digest, merged. */
+export function deriveWorkloadFromDigests(
+  deliveries: any[]
+): InvestigatorWorkload[] {
+  return deriveWorkloadFromDigest({ rows: mergedDigestRows(deliveries) });
 }
 
 /**
@@ -271,9 +462,10 @@ export function deriveWorkloadFromDigest(body: any): InvestigatorWorkload[] {
   const rows: any[] = Array.isArray(body?.rows) ? body.rows : [];
   type Agg = { total: number; open: number; ongoing: number; aging: number };
   const byInv = new Map<string, Agg>();
+  const canon = canonicalNames(rows);
 
   rows.forEach((r) => {
-    const name = String(r.assignee || "Investigator").trim() || "Investigator";
+    const name = canonName(canon, r.assignee, "Investigator");
     const g = byInv.get(name) || { total: 0, open: 0, ongoing: 0, aging: 0 };
     const state = toCaseState(r.state);
     g.total += 1;
@@ -479,18 +671,9 @@ export function aggregateMetricValues(deliveries: any[]): Record<string, number>
 // low rather than silently under-reporting.
 // ---------------------------------------------------------------------------
 
-/** Reduce the inbox to the most-recent stats delivery per sender device. */
+/** Reduce the inbox to the most-recent stats delivery per sender. */
 function latestStatsPerSender(deliveries: any[]): any[] {
-  const stats = (Array.isArray(deliveries) ? deliveries : [])
-    .filter((d) => d && d.dtype === "stats" && d.body)
-    .sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
-
-  const latestPerSender = new Map<string, any>();
-  for (const d of stats) {
-    const sender = String(d.fromDeviceId || d.from || d.id);
-    if (!latestPerSender.has(sender)) latestPerSender.set(sender, d);
-  }
-  return [...latestPerSender.values()];
+  return latestPerSender(deliveries, "stats");
 }
 
 /** Coerce one wire bucket into a clean { key -> number } map. */
@@ -560,23 +743,7 @@ export function aggregateMetricPeriods(deliveries: any[]): PeriodMetrics {
 
 /** Reduce the inbox to the most-recent caseStatus delivery per sender. */
 function latestDigestPerSender(deliveries: any[]): any[] {
-  const digests = (Array.isArray(deliveries) ? deliveries : [])
-    .filter((d) => d && d.dtype === "caseStatus" && d.body)
-    .sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
-
-  const latest = new Map<string, any>();
-  for (const d of digests) {
-    // Key on the DISPLAY NAME, not the deviceId. A deviceId is per-install:
-    // an investigator who reinstalls, or moves to a new machine, arrives as a
-    // brand-new sender and their old digest never expires — so keying on it
-    // would show that person's entire calendar twice, forever. Two people in
-    // one unit sharing a display name is both rarer and immediately visible,
-    // whereas a silently doubled task list reads as real duplicate work.
-    // Fall back to the deviceId only when a push carries no name at all.
-    const sender = String(d.from || d.fromDeviceId || d.id).trim().toLowerCase();
-    if (!latest.has(sender)) latest.set(sender, d);
-  }
-  return [...latest.values()];
+  return latestPerSender(deliveries, "caseStatus");
 }
 
 /**
@@ -590,18 +757,25 @@ function latestDigestPerSender(deliveries: any[]): any[] {
  */
 export function aggregateUpcomingTasks(deliveries: any[]): UpcomingTask[] {
   const out: UpcomingTask[] = [];
+  const senders = latestDigestPerSender(deliveries);
 
-  for (const d of latestDigestPerSender(deliveries)) {
+  // One canon across the WHOLE unit, not per digest, so the same detective
+  // gets one colour and one filter entry no matter which device described him.
+  const canon = canonicalNames(
+    senders.flatMap((d) => (Array.isArray(d.body?.rows) ? d.body.rows : []))
+  );
+
+  for (const d of senders) {
     // The sender's display name is the best attribution available; per-case
     // rows can override it with their own assignee.
-    const sender = String(d.from || d.fromDeviceId || "Investigator");
+    const sender = canonName(canon, d.from, String(d.fromDeviceId || "Investigator"));
     const rows: any[] = Array.isArray(d.body?.rows) ? d.body.rows : [];
 
     rows.forEach((r, ri) => {
       const tasks = normalizeTasks(r?.tasks);
       if (!tasks) return;
       const caseNumber = String(r.caseNumber || "") || null;
-      const who = String(r.assignee || sender);
+      const who = canonName(canon, r.assignee, sender);
       tasks.forEach((t, ti) => {
         out.push({ ...t, id: `${d.id || sender}:${ri}:${ti}`, detective: who, caseNumber });
       });
