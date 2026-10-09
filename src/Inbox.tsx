@@ -194,10 +194,17 @@ function DeliveryModal({
           {delivery.dtype === "opsPlan" && (
             <OpsView manifest={m} body={body} decision={delivery.decision} />
           )}
+          {delivery.dtype === "caseReview" && (
+            <CaseReviewView manifest={m} body={body} decision={delivery.decision} />
+          )}
         </div>
 
         <div className="modal-foot">
-          {delivery.dtype === "opsPlan" &&
+          {/* Case reviews are decided from the same footer as OPS plans. The
+              Case Review screen is the primary place to do this, but a
+              supervisor who opens the package from the Inbox should not hit a
+              dead end and have to go hunting for another screen. */}
+          {(delivery.dtype === "opsPlan" || delivery.dtype === "caseReview") &&
           delivery.status !== "approved" &&
           delivery.status !== "returned" ? (
             <>
@@ -212,7 +219,7 @@ function DeliveryModal({
                 Return
               </button>
               <button className="btn btn-primary" disabled={busy} onClick={() => decide("approved")}>
-                {busy ? "Sending…" : "Approve & Sign"}
+                {busy ? "Sending…" : delivery.dtype === "caseReview" ? "Approve" : "Approve & Sign"}
               </button>
             </>
           ) : (
@@ -297,6 +304,47 @@ function DigestView({ body }: { body: any }) {
           </tbody>
         </table>
       </div>
+    </>
+  );
+}
+
+function CaseReviewView({ manifest, body, decision }: { manifest: any; body: any; decision?: any }) {
+  const sections: string[] = Array.isArray(manifest?.sections) ? manifest.sections : [];
+  return (
+    <>
+      <dl className="kv">
+        {manifest.caseNumber && (<><dt>Case</dt><dd className="mono">{manifest.caseNumber}</dd></>)}
+        {manifest.officer && (<><dt>Officer</dt><dd>{manifest.officer}</dd></>)}
+        {sections.length > 0 && (<><dt>Sections</dt><dd>{sections.join(" · ")}</dd></>)}
+      </dl>
+      {manifest.note && (
+        <div style={{ fontStyle: "italic", color: "var(--text-dim)", marginBottom: 12 }}>
+          “{manifest.note}”
+        </div>
+      )}
+      <div className="pdf-tile">
+        <div className="pdf-icon">PDF</div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ color: "#fff" }}>{body?.fileName || "case-review.pdf"}</div>
+          <div style={{ fontSize: 12, color: "var(--text-dim)" }}>
+            {body?.pdfBase64
+              ? "Case package for review"
+              : "No PDF was attached to this submission"}
+          </div>
+        </div>
+        <button className="btn btn-ghost" disabled={!body?.pdfBase64} onClick={() => openPdf(body)}>
+          Open PDF
+        </button>
+      </div>
+      {decision && (
+        <div className="signed-banner" style={{ marginTop: 14 }}>
+          <span>{decision.decision === "approved" ? "✓" : "↩"}</span>
+          <div>
+            {decision.decision === "approved" ? "Approved" : "Returned"} by {decision.by}
+            {decision.comments ? ` · "${decision.comments}"` : ""}
+          </div>
+        </div>
+      )}
     </>
   );
 }
