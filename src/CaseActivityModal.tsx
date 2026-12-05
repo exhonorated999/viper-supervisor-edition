@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
-import type { CaseStatus, CaseActivityEvent, CaseNote, SharedTask } from "./types";
+import type { CaseStatus, CaseActivityEvent, CaseNote, SakKit, SharedTask } from "./types";
+import { KitStateChip, fmtYmd, kitHeadline } from "./KitParts";
+import { liveDeadlineState, localYmd } from "./data/derive";
 
 const EDGE = 8; // keep this much panel on screen at all times
 
@@ -407,6 +409,86 @@ export function TasksSection({ tasks }: { tasks: SharedTask[] }) {
   );
 }
 
+/**
+ * Sexual assault kits for one case. Metadata only: identifiers, dates,
+ * deadline states and notification counts. The victim is never part of the
+ * payload, so there is nothing personal to show or hide here.
+ */
+export function KitsSection({ kits }: { kits: SakKit[] }) {
+  const today = localYmd();
+  return (
+    <>
+      <div className="section-label" style={{ margin: "18px 0 8px" }}>
+        Sexual Assault Kits · compliance ({kits.length})
+      </div>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {kits.map((k, i) => {
+          const deadlines = k.deadlines;
+          return (
+            <li
+              key={i}
+              style={{
+                border: "1px solid var(--border)",
+                borderRadius: 8,
+                padding: "10px 12px",
+                marginBottom: 10,
+                background: "var(--panel-3)",
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 600, wordBreak: "break-word" }}>
+                {kitHeadline(k)}
+              </div>
+              <div className="activity-meta" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                <span>Received {fmtYmd(k.dates.agencyReceived)}</span>
+                <span>·</span>
+                <span>Submitted {fmtYmd(k.dates.labSubmitted)}</span>
+                <span>·</span>
+                <span>Results {fmtYmd(k.dates.resultsReceived)}</span>
+                {k.destroyed && (
+                  <>
+                    <span>·</span>
+                    <span>Destroyed {fmtYmd(k.dates.destroyed)}</span>
+                  </>
+                )}
+              </div>
+              {deadlines.length > 0 && (
+                <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0 }}>
+                  {deadlines.map((d, j) => (
+                    <li
+                      key={j}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        fontSize: 12,
+                        padding: "3px 0",
+                        opacity: d.info ? 0.7 : 1,
+                      }}
+                    >
+                      <KitStateChip state={liveDeadlineState(d, today)} late={d.late} />
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        {d.label || d.rule}
+                        {d.info && <span style={{ color: "var(--text-dim)" }}> (information only)</span>}
+                      </span>
+                      <span style={{ color: "var(--text-dim)", whiteSpace: "nowrap" }}>{fmtYmd(d.due)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="activity-meta" style={{ marginTop: 6 }}>
+                {k.lastNotified
+                  ? `Victim last notified ${fmtYmd(k.lastNotified.date)}${k.lastNotified.method ? ` by ${k.lastNotified.method}` : ""}`
+                  : "No victim notification recorded"}
+                {` · ${k.notificationCount} notification${k.notificationCount === 1 ? "" : "s"} logged`}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 export default function CaseActivityModal({
   caseItem,
   onClose,
@@ -418,6 +500,7 @@ export default function CaseActivityModal({
   const events: CaseActivityEvent[] = act?.events || [];
   const t = act?.totals;
   const notes: CaseNote[] = caseItem.notes || [];
+  const kits: SakKit[] = caseItem.kits || [];
   const tasks: SharedTask[] = caseItem.tasks || [];
   // One shared key, not per-case: a supervisor sizing this panel is setting a
   // reading preference, not something they want to redo for every case.
@@ -526,6 +609,7 @@ export default function CaseActivityModal({
               notes or tasks even if no activity-enabled digest has landed yet.
               Tasks come first — "what is coming up" is the more time-sensitive
               read, and notes can run long enough to bury it. */}
+          {kits.length > 0 && <KitsSection kits={kits} />}
           {tasks.length > 0 && <TasksSection tasks={tasks} />}
           {notes.length > 0 && <NotesSection notes={notes} />}
         </div>

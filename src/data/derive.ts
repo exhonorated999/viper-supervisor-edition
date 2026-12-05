@@ -29,6 +29,12 @@ import type {
   CaseReview,
   RiskLevel,
   TrendPoint,
+  Alert,
+  SakKit,
+  KitDeadline,
+  KitDeadlineState,
+  KitDateField,
+  CaseKit,
 } from "../types";
 import { emptyPeriodMetrics, type PeriodMetrics } from "./periods";
 
@@ -97,8 +103,8 @@ function senderKey(d: any): string {
  * Build a display-name canon for a set of digest rows.
  *
  * Investigator devices do not agree on how a person's name is spelled: the
- * same detective arrives as "Justin Moyer" from an older install and
- * "Det. Justin Moyer" from a newer one. Left alone that splits one human into
+ * same detective arrives as "Pat Example" from an older install and
+ * "Det. Pat Example" from a newer one. Left alone that splits one human into
  * two workload rows, two calendar colours and two entries in the investigator
  * filter — which reads as two people carrying half a caseload each.
  *
@@ -124,7 +130,7 @@ function canonicalNames(rows: any[]): Map<string, string> {
     let best = "";
     let bestScore = -1;
     for (const [name, n] of variants) {
-      // Prefer a spelling that carries a rank ("Det. Moyer" over "Moyer") so a
+      // Prefer a spelling that carries a rank ("Det. Example" over "Example") so a
       // merged roster reads uniformly, then the most frequently pushed form,
       // then the longer string. Without the rank preference the unit list ends
       // up half ranked and half bare purely by how often each device pushed.
@@ -323,9 +329,303 @@ function normalizeTasks(raw: any): SharedTask[] | undefined {
   return out.length ? out : undefined;
 }
 
+// ---------------------------------------------------------------------------
+// Sexual assault kits (Kit Compliance).
+//
+// The investigator sends SakCore.supervisorKits() output: identifiers, status,
+// dates, deadline states and notification COUNTS. Nothing victim-identifying
+// is sent, and normalizeKits() copies only the fields below, so a payload that
+// carried extra keys would still be reduced to this shape.
+//
+// Deadline states are what the investigator's device computed at push time.
+// A deadline that has since passed is shown as overdue (liveDeadlineState), so
+// a digest that is hours or days old still reads correctly on the day.
+// ---------------------------------------------------------------------------
+
+const KIT_STATES: KitDeadlineState[] = ["ok", "dueSoon", "overdue", "met", "closed"];
+const KIT_DATE_FIELDS: KitDateField[] = [
+  "collected",
+  "agencyReceived",
+  "labSubmitted",
+  "labReceived",
+  "resultsReceived",
+  "destructionEligible",
+  "destroyed",
+];
+const KITS_PER_CASE = 50;
+const DEADLINES_PER_KIT = 12;
+const KIT_LEAD_WINDOW_DAYS = 30;
+const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function capText(v: unknown, max: number): string {
+  return String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/** Accepts only a real calendar date in YYYY-MM-DD form (2026-02-31 is rejected). */
+function ymdOrEmpty(v: unknown): string {
+  const s = String(v ?? "").trim();
+  if (!YMD_RE.test(s)) return "";
+  const [y, m, d] = s.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const real = dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  return real ? s : "";
+}
+
+/** Local calendar date as YYYY-MM-DD. */
+export function localYmd(d: Date = new Date()): string {
+  return (
+    d.getFullYear() +
+    "-" +
+    String(d.getMonth() + 1).padStart(2, "0") +
+    "-" +
+    String(d.getDate()).padStart(2, "0")
+  );
+}
+
+/** Whole days from `a` to `b` (both YYYY-MM-DD). Positive when b is later. */
+export function dayDiff(a: string, b: string): number {
+  const n = (s: string) => {
+    const [y, m, d] = s.split("-").map(Number);
+    return Date.UTC(y, m - 1, d) / 86400000;
+  };
+  return Math.round(n(b) - n(a));
+}
+
+/** An open (not met, not closed, not information-only) deadline. */
+export function isOpenDeadline(d: KitDeadline): boolean {
+  return !d.info && (d.state === "ok" || d.state === "dueSoon" || d.state === "overdue");
+}
+
+/**
+ * The state to SHOW for a deadline on `today`. An open deadline whose due date
+ * has passed is overdue regardless of what the device said when it pushed.
+ */
+export function liveDeadlineState(d: KitDeadline, today: string): KitDeadlineState {
+  if (isOpenDeadline(d) && d.due < today) return "overdue";
+  return d.state;
+}
+
+/** Earliest open deadline, or null. */
+export function nextOpenDeadline(kit: SakKit): KitDeadline | null {
+  return (
+    kit.deadlines
+      .filter(isOpenDeadline)
+      .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0))[0] || null
+  );
+}
+
+/**
+ * Validate one pushed kit list. Returns undefined when the field is absent or
+ * not a list, so the UI hides the section rather than rendering an empty one.
+ * `investigator` is used when the kit row does not name its holder.
+ */
+export function normalizeKits(raw: unknown, investigator = ""): SakKit[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: SakKit[] = [];
+  for (const item of raw.slice(0, KITS_PER_CASE)) {
+    if (!item || typeof item !== "object") continue;
+    const k = item as Record<string, any>;
+
+    const dates: Partial<Record<KitDateField, string>> = {};
+    for (const f of KIT_DATE_FIELDS) {
+      const d = ymdOrEmpty(k.dates?.[f]);
+      if (d) dates[f] = d;
+    }
+
+    const deadlines: KitDeadline[] = [];
+    const rawDeadlines: unknown[] = Array.isArray(k.deadlines) ? k.deadlines : [];
+    for (const dl of rawDeadlines.slice(0, DEADLINES_PER_KIT)) {
+      if (!dl || typeof dl !== "object") continue;
+      const x = dl as Record<string, any>;
+      const due = ymdOrEmpty(x.due);
+      const state = String(x.state ?? "") as KitDeadlineState;
+      if (!due || !KIT_STATES.includes(state)) continue;
+      deadlines.push({
+        rule: capText(x.rule, 40),
+        label: capText(x.label, 120),
+        due,
+        state,
+        late: x.late === true,
+        info: x.info === true,
+      });
+    }
+
+    const lastRaw = k.lastNotified && typeof k.lastNotified === "object" ? k.lastNotified : null;
+    const holder = capText(k.investigator, 120) || capText(investigator, 120);
+    const kit: SakKit = {
+      kitRef: capText(k.kitRef, 80) || "Sexual assault kit",
+      cosakNumber: capText(k.cosakNumber, 80),
+      propertyBarcode: capText(k.propertyBarcode, 80),
+      lab: capText(k.lab, 120),
+      status: capText(k.status, 80),
+      location: capText(k.location, 80),
+      reporting: capText(k.reporting, 80),
+      dates,
+      deadlines,
+      lastNotified: lastRaw
+        ? { date: ymdOrEmpty(lastRaw.date), method: capText(lastRaw.method, 40) }
+        : null,
+      notificationCount: Math.max(0, Math.min(9999, Number(k.notificationCount) || 0)),
+      investigator: holder,
+      destroyed: !!dates.destroyed || capText(k.status, 80) === "Destroyed",
+      awaitingResults: !!dates.labSubmitted && !dates.resultsReceived,
+    };
+    if (kit.destroyed) kit.awaitingResults = false;
+    out.push(kit);
+  }
+  return out;
+}
+
+/**
+ * Kit rows for one case as they arrive on the wire: each tagged with the
+ * investigator who pushed them, so a second investigator's kits on the same
+ * case are not lost when the duplicate case row is folded away.
+ */
+function tagKits(raw: unknown, assignee: unknown): unknown[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((k) => k && typeof k === "object")
+    .map((k: any) => ({ ...k, investigator: k.investigator || String(assignee || "") }));
+}
+
+/**
+ * Identity of a kit within ONE case: its kit reference, case-insensitive.
+ * Empty references are never treated as duplicates of each other.
+ */
+function kitKey(k: any): string {
+  return capText(k?.kitRef, 80).toLowerCase();
+}
+
+/**
+ * Union kit lists for one case, keeping the first copy of each kit. Callers
+ * pass the freshest sender's kits first, so the newest push wins.
+ */
+function mergeKitLists(a: unknown[], b: unknown[]): unknown[] {
+  const seen = new Set<string>();
+  const out: unknown[] = [];
+  for (const k of [...a, ...b]) {
+    const key = kitKey(k);
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    out.push(k);
+  }
+  return out.slice(0, KITS_PER_CASE);
+}
+
+export interface KitFlags {
+  /** Any open deadline past its due date. */
+  overdue: boolean;
+  /** Any open deadline due within KIT_LEAD_WINDOW_DAYS (or flagged dueSoon). */
+  dueSoon: boolean;
+  /** Lab has the kit and results have not come back. */
+  awaiting: boolean;
+  destroyed: boolean;
+}
+
+/** The single source of truth for what a kit is "flagged" as on `now`. */
+export function kitFlags(k: SakKit, now: Date = new Date()): KitFlags {
+  const today = localYmd(now);
+  let overdue = false;
+  let dueSoon = false;
+  for (const d of k.deadlines.filter(isOpenDeadline)) {
+    const st = liveDeadlineState(d, today);
+    if (st === "overdue") overdue = true;
+    else if (st === "dueSoon" || (d.due >= today && dayDiff(today, d.due) <= KIT_LEAD_WINDOW_DAYS)) dueSoon = true;
+  }
+  return { overdue, dueSoon, awaiting: k.awaitingResults && !k.destroyed, destroyed: k.destroyed };
+}
+
+/** Kit Compliance figures for the dashboard tiles. Flags are independent, so a kit can count in two tiles. */
+export function kitStats(kits: SakKit[], now: Date = new Date()) {
+  const s = { kits: kits.length, open: 0, overdue: 0, dueSoon: 0, awaitingResults: 0, destroyed: 0 };
+  for (const k of kits) {
+    const f = kitFlags(k, now);
+    if (f.destroyed) s.destroyed++;
+    else s.open++;
+    if (f.awaiting) s.awaitingResults++;
+    if (f.overdue) s.overdue++;
+    if (f.dueSoon) s.dueSoon++;
+  }
+  return s;
+}
+
+
+/** Badge tone for a case's kits: red if any is overdue, amber if any is due soon. */
+export function caseKitTone(kits: SakKit[] | undefined, now: Date = new Date()): "overdue" | "dueSoon" | "ok" {
+  const today = localYmd(now);
+  let tone: "overdue" | "dueSoon" | "ok" = "ok";
+  for (const k of kits || []) {
+    for (const d of k.deadlines.filter(isOpenDeadline)) {
+      const st = liveDeadlineState(d, today);
+      if (st === "overdue") return "overdue";
+      if (st === "dueSoon") tone = "dueSoon";
+    }
+  }
+  return tone;
+}
+
+/** Flatten every case's kits into one list, carrying its case number and state. */
+export function flattenKits(cases: CaseStatus[]): CaseKit[] {
+  const out: CaseKit[] = [];
+  for (const c of cases) {
+    for (const k of c.kits || []) {
+      out.push({ ...k, caseNumber: c.caseNumber, caseState: c.state });
+    }
+  }
+  return out;
+}
+
+/**
+ * Supervisor alerts for kit deadlines that are overdue, or due soon as the
+ * investigator's device flagged them. Information-only deadlines never alert.
+ * Ids are stable per (case, kit, rule, due) so a re-push does not duplicate.
+ */
+export function deriveKitAlerts(cases: CaseStatus[], now: Date = new Date()): Alert[] {
+  const today = localYmd(now);
+  const out: (Alert & { _due: string; _rank: number })[] = [];
+  for (const c of cases) {
+    for (const k of c.kits || []) {
+      for (const d of k.deadlines) {
+        if (!isOpenDeadline(d)) continue;
+        const st = liveDeadlineState(d, today);
+        if (st !== "overdue" && st !== "dueSoon") continue;
+        const kitId = kitKey(k) || k.kitRef;
+        const what = d.label || d.rule;
+        const who = k.investigator || c.detective || "";
+        // Overdue: whole days since the due date. Due soon: whole days until it.
+        const late = dayDiff(d.due, today);
+        const left = dayDiff(today, d.due);
+        const timing =
+          st === "overdue"
+            ? `Due ${d.due}, ${late} day${late === 1 ? "" : "s"} late.`
+            : left <= 0
+            ? `Due ${d.due}, due today.`
+            : `Due ${d.due}, in ${left} day${left === 1 ? "" : "s"}.`;
+        out.push({
+          id: `kit:${c.caseNumber}:${kitId}:${d.rule}:${d.due}`,
+          severity: st === "overdue" ? "critical" : "warning",
+          category: "Kit Compliance",
+          title: `Kit ${st === "overdue" ? "overdue" : "due soon"}: ${what} — ${c.caseNumber} (${k.kitRef})`,
+          detail: `${timing} ${who}`.trim(),
+          time: `Due ${d.due}`,
+          _due: d.due,
+          _rank: st === "overdue" ? 0 : 1,
+        });
+      }
+    }
+  }
+  out.sort((a, b) => a._rank - b._rank || (a._due < b._due ? -1 : a._due > b._due ? 1 : 0));
+  return out.map(({ _due, _rank, ...alert }) => alert);
+}
+
 /** Map a pushed case-status digest body into CaseStatus rows. */
-export function deriveCasesFromDigest(body: any): CaseStatus[] {  const rows: any[] = Array.isArray(body?.rows) ? body.rows : [];
-  const canon = canonicalNames(rows);
+export function deriveCasesFromDigest(body: any): CaseStatus[] {
+  const rows: any[] = Array.isArray(body?.rows) ? body.rows : [];
+  // Kit holders are names too, so they join the same spelling canon.
+  const kitHolders = rows.flatMap((r) =>
+    (Array.isArray(r?.kits) ? r.kits : []).map((k: any) => ({ assignee: k?.investigator }))
+  );
+  const canon = canonicalNames([...rows, ...kitHolders]);
   return rows.map((r) => {
     const activity = r.activity && typeof r.activity === "object" ? r.activity : undefined;
     const latest = activity?.events?.[0];
@@ -349,6 +649,10 @@ export function deriveCasesFromDigest(body: any): CaseStatus[] {  const rows: an
           .filter((n: CaseNote) => n.text)
       : undefined;
     const tasks = normalizeTasks(r.tasks);
+    const kits = normalizeKits(r.kits, String(r.assignee || ""))?.map((k) => ({
+      ...k,
+      investigator: canonName(canon, k.investigator, "—"),
+    }));
     return {
       caseNumber: String(r.caseNumber || "—"),
       detective: canonName(canon, r.assignee, "—"),
@@ -363,6 +667,7 @@ export function deriveCasesFromDigest(body: any): CaseStatus[] {  const rows: an
       activity,
       ...(notes && notes.length ? { notes } : {}),
       ...(tasks ? { tasks } : {}),
+      ...(kits && kits.length ? { kits } : {}),
     };
   });
 }
@@ -387,7 +692,17 @@ function mergedDigestRows(deliveries: any[]): any[] {
         loose.push(r);
         continue;
       }
-      if (!byCase.has(cn)) byCase.set(cn, r);
+      const kits = tagKits(r.kits, r.assignee);
+      const kept = byCase.get(cn);
+      if (!kept) {
+        byCase.set(cn, { ...r, kits: mergeKitLists([], kits) });
+        continue;
+      }
+      // Same case from a second investigator: the row stays with the freshest
+      // sender, but kits they hold that the first copy lacks are unioned on.
+      if (kits.length) {
+        kept.kits = mergeKitLists(Array.isArray(kept.kits) ? kept.kits : [], kits);
+      }
     }
   }
   return [...byCase.values(), ...loose];

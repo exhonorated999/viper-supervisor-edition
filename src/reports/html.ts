@@ -17,6 +17,7 @@
 
 import type { OpsPlan } from "../types";
 import { reportFilename, type ReportPayload } from "./payload";
+import { KIT_STATE_TEXT } from "./kits";
 
 const C = {
   bg: "#0e1117",
@@ -60,6 +61,7 @@ const SECTION_TITLES: Record<string, string> = {
   workload: "Investigator Workload",
   cases: "Cases",
   ops: "OPS Plans",
+  kits: "Kit Compliance",
 };
 
 /** OPS plans carry a base64 PDF — strip it or the export balloons to megabytes. */
@@ -179,6 +181,39 @@ function opsSection(p: ReportPayload): string {
     </table>`;
 }
 
+function kitsSection(p: ReportPayload): string {
+  const k = p.kits;
+  if (!k.all.length) return emptyState("No sexual assault kits shared yet.");
+  const tiles: [string, number][] = [
+    ["Kits shared", k.summary.kits],
+    ["Open", k.summary.open],
+    ["Overdue", k.summary.overdue],
+    ["Due within 30 days", k.summary.dueSoon],
+    ["Awaiting results", k.summary.awaitingResults],
+    ["Destroyed", k.summary.destroyed],
+  ];
+  const cards = tiles
+    .map(([label, value]) => `<div class="mcard"><div class="mlabel">${esc(label)}</div><div class="mval">${esc(value)}</div></div>`)
+    .join("");
+  const openBody = k.open.length
+    ? `<table class="tbl"><thead><tr><th>Case</th><th>Kit</th><th>Investigator</th><th>Deadline</th><th>Due</th><th>State</th></tr></thead><tbody>${k.open
+        .map(
+          (r) =>
+            `<tr><td>${esc(r.caseNumber)}</td><td>${esc(r.kitRef)}</td><td>${esc(r.investigator)}</td><td>${esc(r.deadline)}</td><td>${esc(r.due)}</td><td>${esc(KIT_STATE_TEXT[r.state])}</td></tr>`
+        )
+        .join("")}</tbody></table>`
+    : emptyState("No open kit deadlines.");
+  const allBody = `<table class="tbl"><thead><tr><th>Case</th><th>Kit</th><th>Investigator</th><th>Status</th><th>Received</th><th>Next due</th><th>Last notified</th></tr></thead><tbody>${k.all
+    .map(
+      (r) =>
+        `<tr><td>${esc(r.caseNumber)}</td><td>${esc(r.kitRef)}</td><td>${esc(r.investigator)}</td><td>${esc(r.status)}</td><td>${esc(r.received)}</td><td>${esc(r.nextDue)}</td><td>${esc(r.lastNotified)}</td></tr>`
+    )
+    .join("")}</tbody></table>`;
+  return `<div class="mgrid">${cards}</div>
+    <div class="mlabel" style="margin:18px 0 8px">Open deadlines</div>${openBody}
+    <div class="mlabel" style="margin:18px 0 8px">All kits</div>${allBody}`;
+}
+
 const RENDERERS: Record<string, (p: ReportPayload) => string> = {
   metrics: metricsSection,
   activity: activitySection,
@@ -187,6 +222,7 @@ const RENDERERS: Record<string, (p: ReportPayload) => string> = {
   workload: workloadSection,
   cases: casesSection,
   ops: opsSection,
+  kits: kitsSection,
 };
 
 export function renderReportHtml(p: ReportPayload): string {

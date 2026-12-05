@@ -3,6 +3,7 @@ import Dashboard from "./Dashboard";
 import Inbox from "./Inbox";
 import Settings from "./Settings";
 import Cases from "./Cases";
+import KitCompliance from "./KitCompliance";
 import Investigators from "./Investigators";
 import OpsPlans from "./OpsPlans";
 import CaseReview from "./CaseReview";
@@ -43,9 +44,19 @@ const IconCaseReview = () => (
   </svg>
 );
 
+// Test tube with a level line: a kit held in the lab chain of custody.
+const IconKit = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 2h6" />
+    <path d="M10 2v13a2 2 0 0 0 4 0V2" />
+    <path d="M10 11h4" />
+  </svg>
+);
+
 type NavKey =
   | "Dashboard"
   | "Cases"
+  | "Kit Compliance"
   | "Assignments"
   | "OPS Plans"
   | "Case Review"
@@ -58,6 +69,7 @@ type NavKey =
 const NAV: { key: NavKey; icon: JSX.Element; optional?: boolean }[] = [
   { key: "Dashboard", icon: <IconDashboard /> },
   { key: "Cases", icon: <IconCases /> },
+  { key: "Kit Compliance", icon: <IconKit /> },
   { key: "Investigators", icon: <IconInvestigators /> },
   { key: "Assignments", icon: <IconAssignments /> },
   { key: "OPS Plans", icon: <IconOps /> },
@@ -192,6 +204,8 @@ export default function App() {
           <Settings />
         ) : active === "Cases" ? (
           <Cases />
+        ) : active === "Kit Compliance" ? (
+          <KitCompliance />
         ) : active === "Investigators" ? (
           <Investigators />
         ) : active === "OPS Plans" ? (

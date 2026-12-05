@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { dataService } from "./data/service";
+import { deriveKitAlerts } from "./data/derive";
 import type { Alert } from "./types";
 
 export default function AlertsLog() {
@@ -8,7 +9,8 @@ export default function AlertsLog() {
 
   const load = async () => {
     setLoading(true);
-    setAlerts(await dataService.getAlerts());
+    const [server, cases] = await Promise.all([dataService.getAlerts(), dataService.getCases()]);
+    setAlerts([...deriveKitAlerts(cases), ...server]);
     setLoading(false);
   };
 

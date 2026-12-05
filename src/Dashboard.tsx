@@ -16,7 +16,7 @@ import {
   getManualInvestigators, addManualCase, onOffSystemChange,
   type ManualInvestigator,
 } from "./data/offsystem";
-import { deriveTrendFromCases, type TrendRange } from "./data/derive";
+import { deriveTrendFromCases, deriveKitAlerts, type TrendRange } from "./data/derive";
 import type {
   Stats,
   CaseStatus,
@@ -112,7 +112,8 @@ export default function Dashboard() {
   const [trendRange, setTrendRange] = useState<TrendRange>("month");
   const [rangeOpen, setRangeOpen] = useState(false);
   const [tasks, setTasks] = useState<UpcomingTask[]>([]);
-
+  const kitAlerts = useMemo(() => deriveKitAlerts(cases), [cases]);
+  const allAlerts = useMemo(() => [...kitAlerts, ...alerts], [kitAlerts, alerts]);
   const loadAll = () => {
     dataService.getStats().then(setStats);
     dataService.getCases().then(setCases);
@@ -619,16 +620,17 @@ export default function Dashboard() {
           <button className="btn-block">View All Activity</button>
         </div>
 
-        {/* Alerts */}
+        {/* Alerts — kit deadlines are derived from the cases here, so they
+            stay current as the clock moves; server alerts follow them. */}
         <div className="panel col-3">
           <div className="panel-head">
             <div className="panel-title">Alerts &amp; Notifications</div>
             <button className="panel-link">View All</button>
           </div>
-          {alerts.length === 0 && (
+          {allAlerts.length === 0 && (
             <div className="empty-state">No alerts.</div>
           )}
-          {alerts.map((a) => (
+          {allAlerts.map((a) => (
             <div className={`alert-item ${a.severity}`} key={a.id}>
               <span className={`alert-icon ${a.severity}`}>
                 <AlertGlyph category={a.category} />

@@ -11,6 +11,7 @@ import type { CaseStatus, InvestigatorWorkload, OpsPlan, CaseBreakdownSlice } fr
 import { metricDef, formatMetricValue } from "../data/metrics";
 import { periodLabel, type PeriodKey, type PeriodMetrics } from "../data/periods";
 import { reportFilename, type ReportPayload, type SectionId } from "./payload";
+import { KIT_STATE_TEXT } from "./kits";
 
 const CYAN = rgb(0.0, 0.717, 0.764);
 const INK = rgb(0.11, 0.13, 0.16);
@@ -553,6 +554,44 @@ function renderSection(doc: Doc, id: SectionId, p: ReportPayload) {
       );
     } else {
       doc.paragraph("No signed or returned OPS plans yet.");
+    }
+  }
+
+  if (id === "kits") {
+    const s = p.kits.summary;
+    doc.sectionHeader("Kit Compliance — Summary");
+    doc.keyValueGrid([
+      { label: "Kits shared", value: String(s.kits) },
+      { label: "Open (not destroyed)", value: String(s.open) },
+      { label: "Overdue", value: String(s.overdue) },
+      { label: "Due within 30 days", value: String(s.dueSoon) },
+      { label: "Awaiting results", value: String(s.awaitingResults) },
+      { label: "Destroyed", value: String(s.destroyed) },
+    ]);
+    doc.sectionHeader(`Open Deadlines (${p.kits.open.length})`);
+    if (p.kits.open.length) {
+      doc.table(
+        ["Case", "Kit", "Investigator", "Deadline", "Due", "State"],
+        [62, 82, 96, 120, 62, doc.W - 422],
+        p.kits.open.map((r) => [
+          r.caseNumber, r.kitRef, r.investigator, r.deadline, r.due, KIT_STATE_TEXT[r.state],
+        ])
+      );
+    } else {
+      doc.paragraph("No open kit deadlines.");
+    }
+    doc.sectionHeader(`All Kits (${p.kits.all.length})`);
+    if (p.kits.all.length) {
+      doc.table(
+        ["Case", "Kit", "Investigator", "Status", "Received", "Next due", "Last notified"],
+        [58, 78, 84, 92, 56, 58, doc.W - 426],
+        p.kits.all.map((r) => [
+          r.caseNumber, r.kitRef, r.investigator, r.status, r.received, r.nextDue,
+          r.lastNotified,
+        ])
+      );
+    } else {
+      doc.paragraph("No sexual assault kits shared yet.");
     }
   }
 }

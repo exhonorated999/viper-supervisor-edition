@@ -1,0 +1,103 @@
+/* Kit Compliance page. Uses the app's theme variables so it follows skins. */
+
+.kc-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.kc-tile {
+  position: relative;
+  overflow: hidden;
+  padding: 14px 16px 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-3);
+}
+
+.kc-tile::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--tone, var(--text-faint));
+  opacity: 0.85;
+}
+
+.kc-tile-val {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--tone, var(--text));
+  font-variant-numeric: tabular-nums;
+}
+
+.kc-tile-label {
+  margin-top: 6px;
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.kc-flash {
+  margin: -6px 0 14px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  background: var(--panel-3);
+}
+
+.kc-scroll {
+  overflow-x: auto;
+}
+
+.kc-table {
+  min-width: 1180px;
+}
+
+.kc-table th.num,
+.kc-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.kc-table td {
+  vertical-align: top;
+}
+
+.kc-table tbody tr:focus-visible {
+  outline: 1px solid var(--text-dim);
+  outline-offset: -1px;
+}
+
+.kc-row-overdue td:first-child {
+  box-shadow: inset 3px 0 0 var(--red);
+}
+
+.kc-wrap {
+  max-width: 200px;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.kc-date {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.kc-next {
+  min-width: 170px;
+}
+
+.kc-sub {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+}

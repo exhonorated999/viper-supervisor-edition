@@ -12,6 +12,7 @@
     "dev:all": "concurrently -n lan,web -c cyan,blue \"npm run lan\" \"npm run dev\"",
     "build": "tsc -b && vite build",
     "build:lan": "node scripts/build-lan-node.mjs",
+    "test": "node --import tsx --test src/__tests__/*.test.ts",
     "preview": "vite preview",
     "electron": "electron .",
     "desktop": "concurrently -k -n lan,web,app -c cyan,blue,magenta \"npm run lan\" \"cross-env APP_PORT=3061 vite\" \"wait-on tcp:127.0.0.1:3061 && cross-env ELECTRON_RENDERER_URL=http://localhost:3061 electron .\"",

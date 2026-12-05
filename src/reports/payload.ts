@@ -20,6 +20,8 @@ import type {
 } from "../types";
 import type { PeriodMetrics } from "../data/periods";
 import { metricDef, formatMetricValue } from "../data/metrics";
+import { flattenKits } from "../data/derive";
+import { buildKitSection, type KitSection } from "./kits";
 import {
   ACTIVITY_LABELS,
   deriveActivitySeries,
@@ -36,7 +38,8 @@ export type ReportKind =
   | "ytd"
   | "investigator"
   | "distribution"
-  | "ops";
+  | "ops"
+  | "kits";
 
 export interface ReportKindDef {
   kind: ReportKind;
@@ -53,14 +56,15 @@ export type SectionId =
   | "breakdown"
   | "workload"
   | "cases"
-  | "ops";
+  | "ops"
+  | "kits";
 
 export const REPORT_KINDS: ReportKindDef[] = [
   {
     kind: "unit",
     title: "Unit Briefing",
-    blurb: "Everything on one document — metrics, activity, workload, cases and OPS plans.",
-    sections: ["metrics", "activity", "trend", "breakdown", "workload", "cases", "ops"],
+    blurb: "Everything on one document — metrics, activity, workload, cases, OPS plans and kit compliance.",
+    sections: ["metrics", "activity", "trend", "breakdown", "workload", "cases", "ops", "kits"],
   },
   {
     kind: "monthly",
@@ -91,6 +95,12 @@ export const REPORT_KINDS: ReportKindDef[] = [
     title: "OPS Plan Log",
     blurb: "Operations plans pending approval, signed and returned.",
     sections: ["ops"],
+  },
+  {
+    kind: "kits",
+    title: "Kit Compliance",
+    blurb: "Sexual assault kits shared by investigators: open statutory deadlines, overdue first, and every kit.",
+    sections: ["kits"],
   },
 ];
 
@@ -148,6 +158,8 @@ export interface ReportPayload {
   cases: CaseStatus[];
   opsPending: OpsPlan[];
   opsSigned: OpsPlan[];
+  /** Sexual assault kit compliance, resolved for this report. */
+  kits: KitSection;
 }
 
 export interface BuildPayloadInput {
@@ -312,6 +324,15 @@ export function buildReportPayload(input: BuildPayloadInput): ReportPayload {
     cases,
     opsPending: input.opsPending,
     opsSigned: input.opsSigned,
+    kits: buildKitSection(
+      flattenKits(
+        // Kits are not date-scoped: an overdue deadline must show whatever
+        // window the supervisor picked. The investigator filter still applies.
+        input.filters.investigators.length
+          ? input.cases.filter((c) => input.filters.investigators.includes(c.detective))
+          : input.cases
+      )
+    ),
   };
 }
 

@@ -139,6 +139,60 @@ export interface UpcomingTask extends SharedTask {
   caseNumber: string | null;
 }
 
+/** Deadline state as the investigator's device computed it at push time. */
+export type KitDeadlineState = "ok" | "dueSoon" | "overdue" | "met" | "closed";
+
+/** Date fields a kit can carry (YYYY-MM-DD). */
+export type KitDateField =
+  | "collected"
+  | "agencyReceived"
+  | "labSubmitted"
+  | "labReceived"
+  | "resultsReceived"
+  | "destructionEligible"
+  | "destroyed";
+
+/** One statutory obligation on a kit (submit, victim update, results …). */
+export interface KitDeadline {
+  rule: string; // submit21 | notify90 | resultsNotify | lab180 | destruction60
+  label: string;
+  due: string; // YYYY-MM-DD
+  state: KitDeadlineState;
+  late: boolean; // met after the due date
+  info: boolean; // information only (lab's own 180 days) — never alerted
+}
+
+/**
+ * One sexual assault kit, from an investigator's Supervisor Link digest.
+ *
+ * Victim name, phone, email, facility, kit notes and notification notes are
+ * NEVER sent and are not represented here. normalizeKits() copies only the
+ * known fields below, so anything else in a payload is dropped on arrival.
+ */
+export interface SakKit {
+  kitRef: string; // "CoSAK 24-0001" or a fallback label
+  cosakNumber: string;
+  propertyBarcode: string;
+  lab: string;
+  status: string; // human label, e.g. "Submitted to Laboratory"
+  location: string; // human label, e.g. "At Lab"
+  reporting: string; // human label, e.g. "Law enforcement report"
+  dates: Partial<Record<KitDateField, string>>;
+  deadlines: KitDeadline[];
+  lastNotified: { date: string; method: string } | null;
+  notificationCount: number;
+  /** Investigator who holds the kit (canonical display name). */
+  investigator: string;
+  destroyed: boolean;
+  awaitingResults: boolean;
+}
+
+/** A kit lifted out of its case for the unit-wide Kit Compliance page. */
+export interface CaseKit extends SakKit {
+  caseNumber: string;
+  caseState: CaseState;
+}
+
 /** Read-only case record mirrored from an investigator device. */
 export interface CaseStatus {
   caseNumber: string;
@@ -157,6 +211,8 @@ export interface CaseStatus {
   notes?: CaseNote[];
   /** Task list — present only when the investigator opted in (separate switch). */
   tasks?: SharedTask[];
+  /** Sexual assault kits — present only when the investigator opted in. */
+  kits?: SakKit[];
 }
 
 /** Aggregated workload row for one investigator. */
@@ -223,7 +279,8 @@ export type AlertCategory =
   | "Workload"
   | "Overdue Tasks"
   | "Case Event"
-  | "Recovery";
+  | "Recovery"
+  | "Kit Compliance";
 
 export interface Alert {
   id: string;

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { dataService } from "./data/service";
+import { caseKitTone } from "./data/derive";
 import type { CaseStatus, CaseState } from "./types";
 import CaseActivityModal from "./CaseActivityModal";
 import ManualCaseDialog from "./ManualCaseDialog";
@@ -184,7 +185,8 @@ export default function Cases() {
               // notes or tasks permanently unclickable — the content arrived
               // but there was no way to reach it.
               const hasDetail =
-                !!c.activity || !!c.notes?.length || !!c.tasks?.length;
+                !!c.activity || !!c.notes?.length || !!c.tasks?.length || !!c.kits?.length;
+              const kitTone = caseKitTone(c.kits);
               return (
               <tr
                 key={c.caseNumber}
@@ -220,6 +222,32 @@ export default function Cases() {
                   {c.description || "—"}
                 </td>
                 <td>
+                  {c.kits?.length ? (
+                    <span
+                      title={
+                        kitTone === "overdue"
+                          ? `${c.kits.length} sexual assault kit${c.kits.length === 1 ? "" : "s"} — deadline overdue`
+                          : kitTone === "dueSoon"
+                          ? `${c.kits.length} sexual assault kit${c.kits.length === 1 ? "" : "s"} — deadline due soon`
+                          : `${c.kits.length} sexual assault kit${c.kits.length === 1 ? "" : "s"}`
+                      }
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        marginRight: 8,
+                        padding: "2px 8px",
+                        borderRadius: 999,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        border: `1px solid ${kitTone === "overdue" ? "#EF535088" : kitTone === "dueSoon" ? "#FFC10788" : "#4CAF5066"}`,
+                        background: kitTone === "overdue" ? "#EF535026" : kitTone === "dueSoon" ? "#FFC10726" : "#4CAF5019",
+                        color: kitTone === "overdue" ? "#EF5350" : kitTone === "dueSoon" ? "#FFC107" : "#4CAF50",
+                      }}
+                    >
+                      🧪 {c.kits.length}
+                    </span>
+                  ) : null}
                   {c.activity ? (
                     <span className="activity-badge" title="View case activity">
                       {c.activity.totals.total} events ›
