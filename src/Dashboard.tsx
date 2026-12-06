@@ -26,12 +26,15 @@ import type {
   Alert,
   MetricKey,
   UpcomingTask,
+  InvestigatorCheckin,
 } from "./types";
 import OpsPlanModal from "./OpsPlanModal";
 import CaseReviewModal from "./CaseReviewModal";
 import UnitTaskBoard from "./UnitTaskBoard";
 import StatCards from "./StatCards";
 import QuickStats from "./QuickStats";
+import KitTrackerCard from "./KitTrackerCard";
+import InvestigatorCheckins from "./InvestigatorCheckins";
 import { getCardPrefs, getQuickStats, getSecondaryPeriod, setSecondaryPeriod, onPrefsChange } from "./data/prefs";
 import {
   emptyPeriodMetrics,
@@ -112,6 +115,7 @@ export default function Dashboard() {
   const [trendRange, setTrendRange] = useState<TrendRange>("month");
   const [rangeOpen, setRangeOpen] = useState(false);
   const [tasks, setTasks] = useState<UpcomingTask[]>([]);
+  const [checkins, setCheckins] = useState<InvestigatorCheckin[]>([]);
   const kitAlerts = useMemo(() => deriveKitAlerts(cases), [cases]);
   const allAlerts = useMemo(() => [...kitAlerts, ...alerts], [kitAlerts, alerts]);
   const loadAll = () => {
@@ -125,6 +129,7 @@ export default function Dashboard() {
     dataService.getSupervisor().then(setSupervisor);
     dataService.getMetricPeriods().then(setPeriods);
     dataService.getUpcomingTasks().then(setTasks);
+    dataService.getCheckins().then(setCheckins);
     setLastSync(Date.now());
   };
 
@@ -160,6 +165,7 @@ export default function Dashboard() {
         dataService.getWorkload().then(setWorkload);
         dataService.getMetricPeriods().then(setPeriods);
         dataService.getUpcomingTasks().then(setTasks);
+        dataService.getCheckins().then(setCheckins);
         setLastSync(Date.now());
         if (d?.dtype === "stats") {
           setFlash(`Stats snapshot received · ${d.from || "investigator"}`);
@@ -644,6 +650,15 @@ export default function Dashboard() {
           ))}
           <button className="btn-block">Configure Alerts</button>
         </div>
+      </div>
+
+      {/* ---------- KITS / CHECK-INS ----------
+          The kit card lists every shared sexual assault kit (click for the
+          full record); check-ins show how fresh each investigator's data is,
+          since every figure on this page is only as new as their last push. */}
+      <div className="grid row rise" style={{ animationDelay: "210ms" }}>
+        <KitTrackerCard cases={cases} onOpenCompliance={() => navigate("Kit Compliance")} />
+        <InvestigatorCheckins checkins={checkins} />
       </div>
 
       {/* ---------- ASSIGN / REPORTS / SIGN-OFFS ---------- */}

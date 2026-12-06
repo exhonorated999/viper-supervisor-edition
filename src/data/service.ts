@@ -19,6 +19,7 @@ import type {
   CaseReview,
   Alert,
   UpcomingTask,
+  InvestigatorCheckin,
 } from "../types";
 import {
   mockStats,
@@ -32,7 +33,7 @@ import { lanClient } from "../lan/client";
 import { loadIdentity, saveIdentity } from "./identity";
 import type { SupervisorIdentity } from "./identity";
 import { getDeviceKey, getDeviceIdSync } from "../lan/devicekey";
-import { deriveStatsFromDeliveries, deriveCasesFromDigests, deriveWorkloadFromDigests, deriveOpsPlanFromDelivery, deriveCaseReviewFromDelivery, normalizeSenderName, aggregateMetricPeriods, aggregateUpcomingTasks } from "./derive";
+import { deriveStatsFromDeliveries, deriveCasesFromDigests, deriveWorkloadFromDigests, deriveOpsPlanFromDelivery, deriveCaseReviewFromDelivery, normalizeSenderName, aggregateMetricPeriods, aggregateUpcomingTasks, deriveCheckins } from "./derive";
 import { emptyPeriodMetrics, type PeriodMetrics } from "./periods";
 
 export type { PeriodMetrics, PeriodKey, SecondaryPeriod } from "./periods";
@@ -92,6 +93,7 @@ type Cache = {
   metricValues?: Record<string, number>;
   metricPeriods?: PeriodMetrics;
   upcomingTasks?: UpcomingTask[];
+  checkins?: InvestigatorCheckin[];
 };
 
 let cache: Cache = loadCache();
@@ -355,6 +357,24 @@ export const dataService = {
       return list;
     } catch {
       return cache.upcomingTasks ?? [];
+    }
+  },
+
+  /**
+   * Per-investigator check-in times (last stats push, last case-status push)
+   * for the Investigator Check-ins panel. Empty when nothing has been pushed —
+   * no mock data, because a fake "pushed today" would hide a quiet officer.
+   */
+  async getCheckins(): Promise<InvestigatorCheckin[]> {
+    await lanClient.waitForConnected(2500);
+    try {
+      const deliveries = await lanClient.request<Delivery[]>("get:deliveries");
+      const list = deriveCheckins(deliveries);
+      cache.checkins = list;
+      persist();
+      return list;
+    } catch {
+      return cache.checkins ?? [];
     }
   },
 

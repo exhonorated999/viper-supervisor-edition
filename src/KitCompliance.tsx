@@ -258,7 +258,14 @@ export default function KitCompliance() {
                       style={{ cursor: "pointer" }}
                     >
                       <td style={{ fontWeight: 600 }}>{r.caseNumber}</td>
-                      <td>{r.investigator}</td>
+                      <td>
+                        {r.investigator}
+                        {r.pushedAt !== "—" && (
+                          <div className="kc-sub" title="Date of the investigator push this row came from">
+                            As of push {fmtYmd(r.pushedAt)}
+                          </div>
+                        )}
+                      </td>
                       <td>{r.kitRef}</td>
                       <td className="kc-wrap">{r.lab}</td>
                       <td className="kc-wrap">{r.status}</td>

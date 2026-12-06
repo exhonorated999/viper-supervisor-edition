@@ -29,7 +29,7 @@ function clamp(v: number, lo: number, hi: number) {
  * position is usually incidental, and restoring a stale one risks opening the
  * panel somewhere the supervisor does not expect to find it.
  */
-function useResizablePanel(storageKey: string) {
+export function useResizablePanel(storageKey: string) {
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -481,6 +481,22 @@ export function KitsSection({ kits }: { kits: SakKit[] }) {
                   : "No victim notification recorded"}
                 {` · ${k.notificationCount} notification${k.notificationCount === 1 ? "" : "s"} logged`}
               </div>
+              {(k.notifications || []).length > 0 && (
+                <ul style={{ listStyle: "none", margin: "6px 0 0", padding: 0 }}>
+                  {(k.notifications || []).map((n, j) => (
+                    <li key={j} className="activity-meta" style={{ padding: "2px 0" }}>
+                      {fmtYmd(n.date)} · {n.kind || "Notification"}
+                      {[n.method, n.outcome].filter(Boolean).length > 0 &&
+                        ` · ${[n.method, n.outcome].filter(Boolean).join(" · ")}`}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {k.pushedAt && (
+                <div className="activity-meta" style={{ marginTop: 6, color: "var(--text-faint)" }}>
+                  As of investigator push {fmtYmd(localYmd(new Date(k.pushedAt)))}
+                </div>
+              )}
             </li>
           );
         })}

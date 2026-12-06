@@ -35,6 +35,8 @@ import type {
   KitDeadlineState,
   KitDateField,
   CaseKit,
+  KitNotification,
+  InvestigatorCheckin,
 } from "../types";
 import { emptyPeriodMetrics, type PeriodMetrics } from "./periods";
 
@@ -346,6 +348,7 @@ const KIT_STATES: KitDeadlineState[] = ["ok", "dueSoon", "overdue", "met", "clos
 const KIT_DATE_FIELDS: KitDateField[] = [
   "collected",
   "agencyReceived",
+  "evidenceSubmitted",
   "labSubmitted",
   "labReceived",
   "resultsReceived",
@@ -354,8 +357,17 @@ const KIT_DATE_FIELDS: KitDateField[] = [
 ];
 const KITS_PER_CASE = 50;
 const DEADLINES_PER_KIT = 12;
+const NOTIFICATIONS_PER_KIT = 50;
 const KIT_LEAD_WINDOW_DAYS = 30;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A parseable timestamp, re-serialised as ISO; "" otherwise. */
+function isoOrEmpty(v: unknown): string {
+  const s = String(v ?? "").trim();
+  if (!s) return "";
+  const t = new Date(s).getTime();
+  return Number.isNaN(t) ? "" : new Date(t).toISOString();
+}
 
 function capText(v: unknown, max: number): string {
   return String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -452,6 +464,21 @@ export function normalizeKits(raw: unknown, investigator = ""): SakKit[] | undef
 
     const lastRaw = k.lastNotified && typeof k.lastNotified === "object" ? k.lastNotified : null;
     const holder = capText(k.investigator, 120) || capText(investigator, 120);
+    // Notifications: four labels each. Any other key (a note, a name) is dropped.
+    const notifications: KitNotification[] = [];
+    const rawNotes: unknown[] = Array.isArray(k.notifications) ? k.notifications : [];
+    for (const n of rawNotes.slice(0, NOTIFICATIONS_PER_KIT)) {
+      if (!n || typeof n !== "object") continue;
+      const x = n as Record<string, any>;
+      const entry: KitNotification = {
+        date: ymdOrEmpty(x.date),
+        kind: capText(x.kind, 60),
+        method: capText(x.method, 40),
+        outcome: capText(x.outcome, 40),
+      };
+      if (entry.date || entry.kind) notifications.push(entry);
+    }
+    notifications.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     const kit: SakKit = {
       kitRef: capText(k.kitRef, 80) || "Sexual assault kit",
       cosakNumber: capText(k.cosakNumber, 80),
@@ -466,6 +493,10 @@ export function normalizeKits(raw: unknown, investigator = ""): SakKit[] | undef
         ? { date: ymdOrEmpty(lastRaw.date), method: capText(lastRaw.method, 40) }
         : null,
       notificationCount: Math.max(0, Math.min(9999, Number(k.notificationCount) || 0)),
+      notifications,
+      dateAdded: ymdOrEmpty(k.dateAdded),
+      caseCreated: ymdOrEmpty(k.caseCreated),
+      pushedAt: isoOrEmpty(k.pushedAt),
       investigator: holder,
       destroyed: !!dates.destroyed || capText(k.status, 80) === "Destroyed",
       awaitingResults: !!dates.labSubmitted && !dates.resultsReceived,
@@ -481,11 +512,16 @@ export function normalizeKits(raw: unknown, investigator = ""): SakKit[] | undef
  * investigator who pushed them, so a second investigator's kits on the same
  * case are not lost when the duplicate case row is folded away.
  */
-function tagKits(raw: unknown, assignee: unknown): unknown[] {
+function tagKits(raw: unknown, assignee: unknown, pushedAt?: unknown): unknown[] {
   if (!Array.isArray(raw)) return [];
+  // pushedAt is the delivery's own timestamp, never a value from the payload.
   return raw
     .filter((k) => k && typeof k === "object")
-    .map((k: any) => ({ ...k, investigator: k.investigator || String(assignee || "") }));
+    .map((k: any) => ({
+      ...k,
+      investigator: k.investigator || String(assignee || ""),
+      pushedAt: pushedAt ? String(pushedAt) : "",
+    }));
 }
 
 /**
@@ -601,12 +637,13 @@ export function deriveKitAlerts(cases: CaseStatus[], now: Date = new Date()): Al
             : left <= 0
             ? `Due ${d.due}, due today.`
             : `Due ${d.due}, in ${left} day${left === 1 ? "" : "s"}.`;
+        const asOf = k.pushedAt ? ` · as of push ${localYmd(new Date(k.pushedAt))}` : "";
         out.push({
           id: `kit:${c.caseNumber}:${kitId}:${d.rule}:${d.due}`,
           severity: st === "overdue" ? "critical" : "warning",
           category: "Kit Compliance",
           title: `Kit ${st === "overdue" ? "overdue" : "due soon"}: ${what} — ${c.caseNumber} (${k.kitRef})`,
-          detail: `${timing} ${who}`.trim(),
+          detail: `${timing} ${who}`.trim() + asOf,
           time: `Due ${d.due}`,
           _due: d.due,
           _rank: st === "overdue" ? 0 : 1,
@@ -616,6 +653,141 @@ export function deriveKitAlerts(cases: CaseStatus[], now: Date = new Date()): Al
   }
   out.sort((a, b) => a._rank - b._rank || (a._due < b._due ? -1 : a._due > b._due ? 1 : 0));
   return out.map(({ _due, _rank, ...alert }) => alert);
+}
+
+/** Deadlines that are victim notifications (not the lab submission). */
+export const KIT_NOTIFY_RULES = ["notify90", "resultsNotify", "destruction60"];
+
+/** Earliest open victim-notification deadline, or null. */
+export function nextNotificationDeadline(kit: SakKit): KitDeadline | null {
+  return (
+    kit.deadlines
+      .filter((d) => isOpenDeadline(d) && KIT_NOTIFY_RULES.includes(d.rule))
+      .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0))[0] || null
+  );
+}
+
+/** One row of the dashboard's Sexual Assault Kits card. */
+export interface KitTrackerRow {
+  key: string;
+  caseNumber: string;
+  detective: string;
+  caseCreated: string;
+  kitRef: string;
+  /** Next open victim notification (null when none is open). */
+  nextNotify: KitDeadline | null;
+  nextNotifyState: KitDeadlineState | null;
+  flags: KitFlags;
+  kit: CaseKit;
+}
+
+/**
+ * Rows for the Sexual Assault Kits card: overdue first, then due soon, then
+ * the rest by next notification date; destroyed kits last.
+ */
+export function buildKitTracker(kits: CaseKit[], now: Date = new Date()): KitTrackerRow[] {
+  const today = localYmd(now);
+  const rows = kits.map((k, i) => {
+    const flags = kitFlags(k, now);
+    const nextNotify = nextNotificationDeadline(k);
+    const group = flags.destroyed ? 3 : flags.overdue ? 0 : flags.dueSoon ? 1 : 2;
+    return {
+      key: `${k.caseNumber}::${k.kitRef}::${i}`,
+      caseNumber: k.caseNumber,
+      detective: k.investigator || "—",
+      caseCreated: k.caseCreated,
+      kitRef: k.kitRef,
+      nextNotify,
+      nextNotifyState: nextNotify ? liveDeadlineState(nextNotify, today) : null,
+      flags,
+      kit: k,
+      _group: group,
+      _due: nextNotify ? nextNotify.due : "9999-12-31",
+    };
+  });
+  rows.sort(
+    (a, b) =>
+      a._group - b._group ||
+      (a._due < b._due ? -1 : a._due > b._due ? 1 : 0) ||
+      a.caseNumber.localeCompare(b.caseNumber)
+  );
+  return rows.map(({ _group, _due, ...r }) => r);
+}
+
+// ---------------------------------------------------------------------------
+// Investigator check-ins — when each investigator last pushed.
+//
+// Pushes are manual, so everything on this dashboard is only as fresh as the
+// investigator's last push. One row per investigator (same name identity as
+// the rest of the dashboard), from the deliveries already in the inbox.
+// ---------------------------------------------------------------------------
+
+export interface CheckinThresholds {
+  amber: number;
+  red: number;
+}
+export const CHECKIN_DEFAULTS: CheckinThresholds = { amber: 7, red: 14 };
+
+export function deriveCheckins(deliveries: any[]): InvestigatorCheckin[] {
+  const list = (Array.isArray(deliveries) ? deliveries : []).filter(
+    (d) => d && (d.dtype === "stats" || d.dtype === "caseStatus") && isoOrEmpty(d.sentAt)
+  );
+  const canon = canonicalNames(list.map((d) => ({ assignee: d.from })));
+  const by = new Map<string, { name: string; stats: string; digest: any }>();
+  for (const d of list) {
+    const key = senderKey(d);
+    if (!key) continue;
+    const cur = by.get(key) || { name: canonName(canon, d.from, "Investigator"), stats: "", digest: null };
+    const at = isoOrEmpty(d.sentAt);
+    if (d.dtype === "stats") {
+      if (at > cur.stats) cur.stats = at;
+    } else if (!cur.digest || at > isoOrEmpty(cur.digest.sentAt)) {
+      cur.digest = d;
+    }
+    by.set(key, cur);
+  }
+  const out: InvestigatorCheckin[] = [];
+  for (const v of by.values()) {
+    const digestAt = v.digest ? isoOrEmpty(v.digest.sentAt) : "";
+    const times = [v.stats, digestAt].filter(Boolean).sort();
+    const rows: any[] = Array.isArray(v.digest?.body?.rows) ? v.digest.body.rows : [];
+    const m = v.digest?.manifest || {};
+    const kitsShared = m.kitsShared === true;
+    const counted = rows.reduce((n, r) => n + (Array.isArray(r?.kits) ? r.kits.length : 0), 0);
+    out.push({
+      name: v.name,
+      lastStats: v.stats,
+      lastCaseStatus: digestAt,
+      oldest: times[0] || "",
+      newest: times[times.length - 1] || "",
+      kitsShared,
+      kitCount: kitsShared ? Math.max(0, Number(m.kitCount) || counted) : 0,
+      caseCount: rows.length,
+    });
+  }
+  // Stalest first: the investigator the supervisor needs to chase leads.
+  out.sort((a, b) => (a.oldest < b.oldest ? -1 : a.oldest > b.oldest ? 1 : a.name.localeCompare(b.name)));
+  return out;
+}
+
+/** Whole days since an ISO timestamp (0 when in the future or missing). */
+export function daysSince(iso: string, now: Date = new Date()): number {
+  const t = iso ? new Date(iso).getTime() : NaN;
+  if (Number.isNaN(t)) return 0;
+  return Math.max(0, Math.floor((now.getTime() - t) / 86400000));
+}
+
+/** Tone for one check-in, from the older of its two pushes. */
+export function checkinTone(
+  c: InvestigatorCheckin,
+  thresholds: CheckinThresholds = CHECKIN_DEFAULTS,
+  now: Date = new Date()
+): "ok" | "amber" | "red" {
+  if (!c.oldest) return "red";
+  const age = daysSince(c.oldest, now);
+  if (age >= thresholds.red) return "red";
+  if (age >= thresholds.amber) return "amber";
+  return "ok";
 }
 
 /** Map a pushed case-status digest body into CaseStatus rows. */
@@ -692,7 +864,7 @@ function mergedDigestRows(deliveries: any[]): any[] {
         loose.push(r);
         continue;
       }
-      const kits = tagKits(r.kits, r.assignee);
+      const kits = tagKits(r.kits, r.assignee, d.sentAt);
       const kept = byCase.get(cn);
       if (!kept) {
         byCase.set(cn, { ...r, kits: mergeKitLists([], kits) });

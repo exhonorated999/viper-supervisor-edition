@@ -47,6 +47,8 @@ export interface KitListRow {
   nextState: KitDeadlineState | null;
   lastNotified: string;
   notifications: number;
+  /** Day of the investigator push this row came from (YYYY-MM-DD) or "—". */
+  pushedAt: string;
   overdue: boolean;
   dueSoon: boolean;
   awaiting: boolean;
@@ -79,6 +81,11 @@ export const KIT_STATE_TEXT: Record<KitDeadlineState, string> = {
 
 function dash(v: string | undefined | null): string {
   return v && String(v).trim() ? String(v) : "—";
+}
+
+function pushedYmd(iso: string | undefined): string {
+  const t = iso ? new Date(iso) : null;
+  return t && !Number.isNaN(t.getTime()) ? localYmd(t) : "—";
 }
 
 function byDue(a: { due: string }, b: { due: string }): number {
@@ -132,6 +139,7 @@ export function buildKitSection(kits: CaseKit[], now: Date = new Date()): KitSec
       nextState,
       lastNotified: notified,
       notifications: k.notificationCount,
+      pushedAt: pushedYmd(k.pushedAt),
       overdue: f.overdue,
       dueSoon: f.dueSoon,
       awaiting: f.awaiting,

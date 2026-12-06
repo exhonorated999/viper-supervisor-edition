@@ -146,6 +146,7 @@ export type KitDeadlineState = "ok" | "dueSoon" | "overdue" | "met" | "closed";
 export type KitDateField =
   | "collected"
   | "agencyReceived"
+  | "evidenceSubmitted"
   | "labSubmitted"
   | "labReceived"
   | "resultsReceived"
@@ -181,10 +182,43 @@ export interface SakKit {
   deadlines: KitDeadline[];
   lastNotified: { date: string; method: string } | null;
   notificationCount: number;
+  /** Notifications made, newest first. Labels only — never notes or who was reached. */
+  notifications: KitNotification[];
+  /** Day the kit was added in VIPER (YYYY-MM-DD) — "" from older builds. */
+  dateAdded: string;
+  /** Day the case was created in VIPER (YYYY-MM-DD) — "" from older builds. */
+  caseCreated: string;
+  /** When the digest carrying this kit was pushed (ISO) — "" if unknown. */
+  pushedAt: string;
   /** Investigator who holds the kit (canonical display name). */
   investigator: string;
   destroyed: boolean;
   awaitingResults: boolean;
+}
+
+/** One victim notification as logged in VIPER (labels only). */
+export interface KitNotification {
+  date: string; // YYYY-MM-DD
+  kind: string; // e.g. "Status update (90-day)"
+  method: string; // e.g. "Phone call"
+  outcome: string; // e.g. "Reached victim"
+}
+
+/** When one investigator last pushed to this supervisor. */
+export interface InvestigatorCheckin {
+  name: string;
+  /** Last Stats Snapshot push (ISO) — "" if never. */
+  lastStats: string;
+  /** Last Case-Status Digest push (ISO) — "" if never. */
+  lastCaseStatus: string;
+  /** Older of the two pushes the investigator has ever sent (ISO). */
+  oldest: string;
+  /** Newer of the two (ISO). */
+  newest: string;
+  /** From the latest digest: kit sharing on, and how many kits. */
+  kitsShared: boolean;
+  kitCount: number;
+  caseCount: number;
 }
 
 /** A kit lifted out of its case for the unit-wide Kit Compliance page. */
